@@ -6,7 +6,7 @@ on:
     - cron: '30 12 * * 1-5'
     # Todo lo demás (MEFP, BCB, INE) se publica mensual o trimestral: basta una vez por semana,
     # el lunes. Una segunda corrida el jueves cubre los días en que el WAF del BCB rechaza al runner.
-    - cron: '0 13 * * 1,4'
+    - cron: '17 13 * * 1,4'   # fuera de la hora en punto (GitHub atrasa más esas)
   workflow_dispatch:
 
 permissions:
@@ -20,9 +20,9 @@ jobs:
   actualizar:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
 

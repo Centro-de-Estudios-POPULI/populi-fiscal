@@ -1,11 +1,13 @@
 """
 Cartera de inversiones de los Fondos del Sistema Integral de Pensiones (SIP) — APS.
 
-Fuente: APS, Estadísticas › Inversiones del FCI
-(https://www.aps.gob.bo/index.php?option=com_sppagebuilder&view=page&id=20). Un PDF por
-mes, «Fondos del SIP – Detalle de Cartera», desde 2009. La página arma su lista con una
-consulta JSON al propio servidor (`com_ajax … apsfilesdisplayer … getFiles`), carpeta por
-carpeta (año › mes): se usa esa misma consulta, sin navegador.
+Fuente: APS, Estadísticas de Pensiones › Inversiones del FCI
+(https://www.aps.gob.bo/estadisticas/estadisticas-de-pensiones/?dir=DP/Estadisticas/Inversiones+del+FCI).
+Un PDF por mes, «Fondos del SIP – Detalle de Cartera», desde 2009, en carpetas año › mes.
+Desde nov-2026 el sitio es un WordPress con un explorador de documentos («wp-webdocs») que
+arma la lista en el mismo HTML de cada carpeta (`?dir=…`); el sitio viejo (Joomla) la daba
+por una consulta JSON (`com_ajax … apsfilesdisplayer … getFiles`), que ahora devuelve la
+portada en HTML: por eso esta fuente quedó quieta en jun-2026 desde el 29-oct.
 
 Qué se lee de cada mes: por instrumento y moneda (BOB, USD, UFV, MVDOL), el VALOR NOMINAL,
 el VALOR A PRECIO DE MERCADO y el % del fondo, en DÓLARES (así publica la APS).
@@ -29,6 +31,7 @@ from __future__ import annotations
 
 import collections
 import datetime as dt
+import html
 import json
 import re
 import sys
@@ -40,13 +43,13 @@ import requests
 from comun import (DATA, FUENTES, FuenteError, UA, descargar, guardar_json, huella, norm, registrar,
                    verificar_frescura)
 
-PAGINA = "https://www.aps.gob.bo/index.php?option=com_sppagebuilder&view=page&id=20"
-API = "https://www.aps.gob.bo/?option=com_ajax&module=apsfilesdisplayer&method=getFiles&format=json&folder="
-RAIZ = "webdocs___UNE___DP___Estadisticas___Inversiones+del+FCI"
+EXPLORADOR = "https://www.aps.gob.bo/estadisticas/estadisticas-de-pensiones/"
+PAGINA = EXPLORADOR + "?dir=DP/Estadisticas/Inversiones+del+FCI"
+RAIZ = "DP/Estadisticas/Inversiones del FCI"
 DESDE = 2017
 MESES = ["ENERO", "FEBRERO", "MARZO", "ABRIL", "MAYO", "JUNIO", "JULIO", "AGOSTO", "SEPTIEMBRE",
          "OCTUBRE", "NOVIEMBRE", "DICIEMBRE"]
-H = {"User-Agent": UA, "X-Requested-With": "XMLHttpRequest", "Referer": PAGINA}
+H = {"User-Agent": UA, "Referer": EXPLORADOR}
 TOL = 0.02   # tolerancia relativa de la suma contra el total del PDF (redondeos por fila)
 
 # Grupo de cada instrumento (por patrón del rótulo, en orden: el primero que calza).
@@ -70,16 +73,31 @@ GRUPOS = [
 ]
 
 
-def listar(folder: str) -> dict:
+def listar(carpeta: str) -> dict:
+    """Carpetas y archivos de una carpeta del explorador de la APS, con la misma forma que
+    daba la consulta JSON del sitio viejo: {"folders": [{name, path}], "files": [{filename, path}]}.
+    Carpetas: <a class="wp-webdocs-folder" … data-webdocs-path="…">. Archivos: la celda
+    data-col="name" data-value="<nombre>" y su enlace <a class="wp-webdocs-download" href="…">."""
+    ultimo = None
     for i in range(4):
         try:
-            r = requests.get(API + folder, headers=H, timeout=60)
+            r = requests.get(EXPLORADOR, params={"dir": carpeta}, headers=H, timeout=60)
             r.raise_for_status()
-            return r.json()["data"]
+            h = r.text
+            if "wp-webdocs-explorer" not in h:
+                raise FuenteError("la página no trae el explorador de documentos (¿cambió el sitio otra vez?)")
+            carpetas = [html.unescape(p) for p in
+                        re.findall(r'<a class="wp-webdocs-folder"[^>]*data-webdocs-path="([^"]+)"', h)]
+            nombres = [html.unescape(n) for n in re.findall(r'data-col="name" data-value="([^"]+)"', h)]
+            enlaces = [html.unescape(u) for u in re.findall(r'<a class="wp-webdocs-download" href="([^"]+)"', h)]
+            if len(nombres) != len(enlaces):
+                raise FuenteError(f"{len(nombres)} nombres y {len(enlaces)} enlaces en «{carpeta}»")
+            return {"folders": [{"name": p.rsplit("/", 1)[-1], "path": p} for p in carpetas],
+                    "files": [{"filename": n, "path": u} for n, u in zip(nombres, enlaces)]}
         except Exception as e:  # noqa: BLE001
-            time.sleep(4 * (i + 1))
             ultimo = e
-    raise FuenteError(f"la APS no respondió la lista de {folder}: {ultimo}")
+            time.sleep(4 * (i + 1))
+    raise FuenteError(f"la APS no respondió la lista de {carpeta}: {ultimo}")
 
 
 def meses_disponibles() -> dict[str, dict]:
@@ -89,11 +107,11 @@ def meses_disponibles() -> dict[str, dict]:
         a = anio["name"]
         if not a.isdigit() or int(a) < DESDE:
             continue
-        for mes in listar(f"{RAIZ}___{a}")["folders"]:
+        for mes in listar(anio["path"])["folders"]:
             nm = norm(mes["name"])
             if nm not in MESES:
                 continue
-            archivos = listar(f"{RAIZ}___{a}___{mes['name'].replace(' ', '+')}")["files"]
+            archivos = listar(mes["path"])["files"]
             det = [f for f in archivos if re.search(r"DETALLE\s*DE\s*CARTERA", norm(f["filename"]))]
             if det:
                 out[f"{a}-{MESES.index(nm) + 1:02d}"] = {"nombre": det[0]["filename"], "url": det[0]["path"]}
