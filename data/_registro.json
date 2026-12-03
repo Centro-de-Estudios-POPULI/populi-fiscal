@@ -1,13 +1,13 @@
 {
  "bcb_financiamiento": {
   "huella": "691b63d02403c246",
-  "revisado": "2026-12-01 03:38",
+  "revisado": "2026-12-03 21:21",
   "ultimo_dato": "2026-10",
   "url": "https://www.bcb.gob.bo/webdocs/sector_monetario/Cr%C3%A9ditos%20y%20Dep%C3%B3sitos/BCB/3.%20Financiamiento%20neto%20al%20Sector%20P%C3%BAblico.xlsx"
  },
  "bcb_osf": {
   "huella": "aaaab468cfb1140c",
-  "revisado": "2026-12-01 03:38",
+  "revisado": "2026-12-03 21:21",
   "ultimo_dato": "2025-12",
   "url": "https://www.bcb.gob.bo/webdocs/sector_monetario/Balances%20Consolidados/15.%20Cuentas%20monetarias%20de%20Otras%20Sociedades%20Financieras.xlsx"
  },
@@ -24,47 +24,47 @@
    "transferencia_neta_deudor": "fef311ada8093630"
   },
   "pagina": "https://www.bcb.gob.bo/?q=content/sector-externo-0",
-  "revisado": "2026-12-01 03:38",
+  "revisado": "2026-12-03 21:21",
   "ultimo_dato": "2026-T2"
  },
  "deuda_externa_tgn": {
   "archivos": 6,
   "pagina": "https://www.economiayfinanzas.gob.bo/viceministerios/vtcp/deuda-externa-tgn?page=0",
-  "revisado": "2026-12-01 03:38",
+  "revisado": "2026-12-03 21:21",
   "ultimo_dato": "2026-08"
  },
  "deuda_interna": {
   "archivos": 7,
   "pagina": "https://www.economiayfinanzas.gob.bo/viceministerios/vtcp/deuda-interna-tgn?title=&field_fecha_value=&page=0",
-  "revisado": "2026-12-01 03:39",
+  "revisado": "2026-12-03 21:21",
   "ultimo_dato": "2026-08"
  },
  "embi": {
   "huella": "943540b550b1a5cc",
   "observaciones_bolivia": 3500,
-  "revisado": "2026-12-03 15:15",
+  "revisado": "2026-12-03 21:21",
   "ultimo_dato": "2026-12-02",
-  "url": "https://bcrdgdcprod.blob.core.windows.net/documents/entorno-internacional/documents/Serie_Historica_Spread_del_EMBI.xlsx"
+  "url": "https://cdn.bancentral.gov.do/documents/entorno-internacional/documents/Serie_Historica_Spread_del_EMBI.xlsx"
  },
  "pib": {
   "huella": "d4a3752d368f6bac",
-  "revisado": "2026-12-01 03:38",
+  "revisado": "2026-12-03 21:21",
   "ultimo_dato": "2026-T2",
   "url": "https://nube.ine.gob.bo/index.php/s/mvRnhfidKJeJfsv/download"
  },
  "sip_cartera": {
-  "meses": 108,
-  "pagina": "https://www.aps.gob.bo/index.php?option=com_sppagebuilder&view=page&id=20",
-  "revisado": "2026-10-29 18:52",
+  "meses": 109,
+  "pagina": "https://www.aps.gob.bo/estadisticas/estadisticas-de-pensiones/?dir=DP/Estadisticas/Inversiones+del+FCI",
+  "revisado": "2026-12-03 21:23",
   "sin_lectura": 6,
-  "ultimo_dato": "2026-06"
+  "ultimo_dato": "2026-07"
  },
  "spnf": {
   "archivos": 10,
   "corte": "AGOSTO 2026 (Preliminar)",
   "meses": 116,
   "pagina": "https://www.economiayfinanzas.gob.bo/index.php/ejecucion-sector-publico-no-financiero",
-  "revisado": "2026-12-01 03:38",
+  "revisado": "2026-12-03 21:21",
   "ultimo_dato": "2026-08"
  }
 }
