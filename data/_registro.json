@@ -40,11 +40,11 @@
   "ultimo_dato": "2026-08"
  },
  "embi": {
-  "huella": "129c11843adc0e13",
-  "observaciones_bolivia": 3507,
-  "revisado": "2026-12-15 10:48",
-  "ultimo_dato": "2026-12-11",
-  "url": "https://cdn.bancentral.gov.do/documents/entorno-internacional/documents/Serie_Historica_Spread_del_EMBI.xlsx"
+  "huella": "d8a146195e990558",
+  "observaciones_bolivia": 3508,
+  "revisado": "2026-12-16 06:04",
+  "ultimo_dato": "2026-12-14",
+  "url": "https://bcrdgdcprod.blob.core.windows.net/documents/entorno-internacional/documents/Serie_Historica_Spread_del_EMBI.xlsx"
  },
  "pib": {
   "huella": "d4a3752d368f6bac",
