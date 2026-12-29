@@ -33,17 +33,21 @@ CONCILIACIÓN BCB ↔ MEFP — Monitor Fiscal POPULI
    2023-12: MEFP     88,458 · BCB     95,391 · dif +6,933
    2024-06: MEFP     93,516 · BCB    101,170 · dif +7,654
    2024-12: MEFP    113,313 · BCB    119,972 · dif +6,659
-   2026-05: MEFP    156,485 · BCB    163,842 · dif +7,358
+   2025-06: MEFP    118,864 · BCB    125,765 · dif +6,901
+   2025-12: MEFP    153,997 · BCB    160,903 · dif +6,906
+   2026-06: MEFP    157,450 · BCB    165,371 · dif +7,921
    2026-08: MEFP    158,113 · BCB    164,968 · dif +6,855
-   ⇒ el BCB registra SIEMPRE más: entre 6,147 y 7,921 MM Bs (media 6,801, 6.3% del crédito), sin tendencia.
+   ⇒ el BCB registra SIEMPRE más: entre 6,147 y 7,921 MM Bs (media 6,820, 6.0% del crédito), sin tendencia.
+   A fin de año (UDAPE, con datos del MEFP): 2015 +645 · 2016 +1,357 · 2017 +2,159 · 2018 +2,653 · 2019 +3,104 · 2020 +6,414 · 2021 +6,477 · 2022 +6,479 · 2023 +6,932 · 2024 +6,659 · 2025 +6,906.
    Las fuentes no permiten atribuir la brecha. Candidatos: intereses devengados no pagados o crédito del
    BCB a entidades del Gobierno Central distintas del TGN. NO es la deuda histórica (7.380, constante).
 
 3. COBERTURA
    ✓ Deuda externa pública (todos los deudores) — BCB, desde 2009
    ✓ Deuda externa del TGN por acreedor (con China) — MEFP, desde 2020-12
-   ✓ Deuda interna del TGN por tenedor — MEFP, desde 2022-12
+   ✓ Deuda interna del TGN por tenedor, mes a mes — MEFP, desde 2022-12
+   ✓ Deuda interna del TGN por tenedor, a fin de año — UDAPE (datos del MEFP), desde 2015
    ✓ Crédito del BCB al sector público (TGN y empresas públicas) — BCB, desde 2000-01
-   ✗ Deuda interna del TGN antes de dic-2022 (la página del MEFP no la publica).
+   ✗ Deuda interna del TGN mes a mes antes de 2022-12 (el MEFP no la publica: sólo hay cierres de año).
    ✗ Cuánto de los bonos del TGN colocados en subasta tienen los fondos de pensiones (el MEFP no separa al comprador).
    ✗ Deuda interna de gobernaciones, municipios y empresas públicas con acreedores distintos del BCB.

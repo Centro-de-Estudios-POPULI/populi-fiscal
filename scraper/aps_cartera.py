@@ -31,11 +31,14 @@ from __future__ import annotations
 
 import collections
 import datetime as dt
+import difflib
 import html
 import json
 import re
+import shutil
 import sys
 import time
+from pathlib import Path
 
 import pdfplumber
 import requests
@@ -50,7 +53,7 @@ DESDE = 2017
 MESES = ["ENERO", "FEBRERO", "MARZO", "ABRIL", "MAYO", "JUNIO", "JULIO", "AGOSTO", "SEPTIEMBRE",
          "OCTUBRE", "NOVIEMBRE", "DICIEMBRE"]
 H = {"User-Agent": UA, "Referer": EXPLORADOR}
-TOL = 0.02   # tolerancia relativa de la suma contra el total del PDF (redondeos por fila)
+TOL = 0.0005   # tolerancia relativa de la suma contra el total del PDF (redondeos por fila)
 
 # Grupo de cada instrumento (por patrón del rótulo, en orden: el primero que calza).
 GRUPOS = [
@@ -100,12 +103,16 @@ def listar(carpeta: str) -> dict:
     raise FuenteError(f"la APS no respondió la lista de {carpeta}: {ultimo}")
 
 
-def meses_disponibles() -> dict[str, dict]:
-    """{'2026-05': {'nombre': …, 'url': …}} para cada mes desde DESDE con Detalle de Cartera."""
+def meses_disponibles(leidos: set) -> dict[str, dict]:
+    """{'2026-05': {'nombre': …, 'url': …}} para cada mes desde DESDE con Detalle de Cartera.
+    Cada mes es una consulta: los años que ya se leyeron enteros no se vuelven a recorrer (salvo
+    los dos últimos), que son 120 consultas seguidas y basta una sin respuesta para perder todo."""
     out = {}
-    for anio in listar(RAIZ)["folders"]:
+    anios = [x for x in listar(RAIZ)["folders"] if x["name"].isdigit() and int(x["name"]) >= DESDE]
+    ultimos = sorted(x["name"] for x in anios)[-2:]
+    for anio in anios:
         a = anio["name"]
-        if not a.isdigit() or int(a) < DESDE:
+        if a not in ultimos and all(f"{a}-{m:02d}" in leidos for m in range(1, 13)):
             continue
         for mes in listar(anio["path"])["folders"]:
             nm = norm(mes["name"])
@@ -156,17 +163,77 @@ def unir_partidos(fila: list) -> list:
 ES_NUM = re.compile(r"^-?[\d.,]+%?$")
 
 
+def palabras_de_texto(p) -> list:
+    """Palabras de una página, con su lugar y su tamaño de letra.
+    · Algunos PDF dibujan cada letra dos veces (negrita falsa): «BONOS BONOS A A…» y cifras
+      pegadas. dedupe_chars las quita antes de armar palabras.
+    · En varios de 2017 la hoja se exportó tan chica (letra de 1,1 a 1,9 pt) que las distancias
+      normales pegan toda la fila en una sola palabra: se leen como si la hoja estuviera
+      ampliada hasta una letra de 3 pt, la más chica que se lee bien sin ayuda."""
+    if not p.chars:
+        return []
+    tam = collections.Counter(round(c["size"], 2) for c in p.chars).most_common(1)[0][0]
+    k = 3 / tam if tam < 2.5 else 1
+    ws = p.dedupe_chars(tolerance=1 / k).extract_words(extra_attrs=["size"], x_tolerance=3 / k, y_tolerance=3 / k)
+    if k != 1:
+        ws = [{**w, **{c: w[c] * k for c in ("x0", "x1", "top", "bottom", "size")}} for w in ws]
+    return ws
+
+
+def palabras_de_foto(p) -> list:
+    """Lo mismo para una página ESCANEADA (junio de 2024 es una foto de la tabla, sin texto):
+    las palabras las pone Tesseract, sin las rayas del cuadro, que confunden al reconocedor.
+    Sólo corre donde Tesseract está instalado (la Action lo instala). `validar` exige que la
+    foto sume al dólar: si el reconocedor se equivoca en una cifra, el mes no se publica."""
+    programa = shutil.which("tesseract") or r"C:\Program Files\Tesseract-OCR\tesseract.exe"
+    if not Path(programa).exists():
+        raise FuenteError("PDF escaneado, sin texto (hace falta Tesseract para leerlo)")
+    try:
+        import numpy as np
+        import pytesseract
+        from PIL import Image
+    except ImportError as e:
+        raise FuenteError(f"PDF escaneado: falta {e.name} para leerlo (pip install -r requirements.txt)") from e
+    pytesseract.pytesseract.tesseract_cmd = programa
+    k = 600 / 72
+    gris = np.array(p.to_image(resolution=600).original.convert("L"))
+    oscuro = gris < 160
+    # Una raya es un tramo oscuro seguido de más de 100 px (4 mm); ninguna letra llega a eso.
+    for m, g in ((oscuro, gris), (oscuro.T, gris.T)):
+        for i in np.flatnonzero(m.sum(axis=1) > 100):
+            bordes = np.flatnonzero(np.diff(np.concatenate(([0], m[i].astype(np.int8), [0]))))
+            for a, b in zip(bordes[::2], bordes[1::2]):
+                if b - a > 100:
+                    g[i, a:b] = 255
+    d = pytesseract.image_to_data(Image.fromarray(gris), lang="eng", config="--psm 6", output_type=pytesseract.Output.DICT)
+    out = []
+    for x, y, an, al, txt in zip(d["left"], d["top"], d["width"], d["height"], d["text"]):
+        txt = txt.strip(" |_—-'‘’")
+        if re.fullmatch(r"\d{1,3}([.,]\d{3})+", txt):       # el punto de miles a veces sale como coma
+            txt = txt.replace(",", ".")
+        if not txt:
+            continue
+        medio = (y + al / 2) / k                             # alto de letra parejo: el de la caja varía con cada palabra
+        w = {"text": txt, "x0": x / k, "x1": (x + an) / k, "top": medio - 2.5, "bottom": medio + 2.5, "size": 5.0}
+        ant = out[-1] if out and abs(out[-1]["top"] - w["top"]) < 2 and 0 <= w["x0"] - out[-1]["x1"] < 3 else None
+        if ant and re.fullmatch(r"\d{1,3}(\.\d{3})*", ant["text"]) and re.fullmatch(r"\d{3}(\.\d{3})*", txt):
+            ant.update(text=ant["text"] + "." + txt, x1=w["x1"])   # «227» «330.530»: una cifra partida
+            continue
+        if ant and ant["text"] in ("0", "o", "O") and txt.isalpha():
+            ant["text"] = "O"                                # «SOCIALES O SOSTENIBLES»: es la conjunción
+        elif txt in ("o", "O"):
+            w["text"] = "0"
+        out.append(w)
+    return out
+
+
 def leer_pdf(ruta) -> dict:
     """Devuelve las filas de la tabla con sus valores POR BLOQUE: un bloque si el PDF trae
     el consolidado (TOTAL AFP o Gestora), dos si sólo trae una tabla por AFP (entonces se
     suman). Tres cuidados: letras duplicadas, filas por tolerancia y columnas por encabezado."""
-    paginas = []
     with pdfplumber.open(ruta) as pdf:
-        for p in pdf.pages:
-            # Algunos PDF dibujan cada letra dos veces (negrita falsa): «BONOS BONOS A A…»
-            # y cifras pegadas. dedupe_chars las quita antes de armar palabras.
-            ws = p.dedupe_chars(tolerance=1).extract_words(extra_attrs=["size"])
-            paginas.append(ws)
+        foto = not any(p.chars for p in pdf.pages)
+        paginas = [palabras_de_foto(p) if foto else palabras_de_texto(p) for p in pdf.pages]
     cabeceras = []   # (página, top, [palabras «Valorado»])
     for ip, ws in enumerate(paginas):
         por_fila = collections.defaultdict(list)
@@ -216,6 +283,8 @@ def leer_pdf(ruta) -> dict:
     for _, palabras in lineas:
         fila = unir_partidos(sorted(palabras, key=lambda w: w["x0"]))
         rotulo = " ".join(w["text"] for w in fila if not ES_NUM.match(w["text"]))
+        if foto:   # «(UF V)» → «(UFV)», y nada después de la moneda: son manchas de otras columnas
+            rotulo = re.sub(r"\((BOB|USD|UFV|MVDOL)\).*", r"(\1)", re.sub(r"\(([A-Z]+) ([A-Z]+)\)", r"(\1\2)", rotulo))
         if not rotulo:
             continue
         if norm(rotulo).startswith("FUENTE"):   # debajo sólo hay notas al pie
@@ -231,13 +300,13 @@ def leer_pdf(ruta) -> dict:
             _, b, col = min(columnas, key=lambda c: abs(c[0] - cx))
             valores[b][col] = v
         salida.append({"rotulo": rotulo.strip(), "valores": valores})
-    return {"filas": salida, "miles": miles, "bloques": n_bloques,
+    return {"filas": salida, "miles": miles, "bloques": n_bloques, "foto": foto,
             "columnas": sorted({c for _, _, c in columnas}, key=[c for _, _, c in columnas].index)}
 
 
 def clasificar(rotulo: str):
-    m = re.search(r"\((BOB|USD|UFV|MVDOL)\)\s*$", rotulo.strip(), re.I)
-    moneda = m.group(1).upper() if m else None
+    m = re.search(r"\((BOB|USD|UFV|MVDOL)\)\s*(?:\(\*+\)\s*)?$", rotulo.strip(), re.I)   # con o sin la llamada «(*)»
+    moneda = m.group(1).upper() if m else "BOB" if re.search(r"\bBs\.?$", rotulo.strip()) else None
     r = norm(rotulo)
     grupo = next((g for g, pat in GRUPOS if re.search(pat, r)), "otros")
     return grupo, moneda
@@ -247,7 +316,7 @@ def procesar(ruta) -> dict:
     t = leer_pdf(ruta)
     suma = lambda f, col: (None if all(v.get(col) is None for v in f["valores"])
                            else sum(v.get(col) or 0.0 for v in f["valores"]))
-    instrumentos, totales = [], {}
+    instrumentos, totales, zona = [], {}, None
     for f in t["filas"]:
         r = norm(f["rotulo"])
         nom, mer = suma(f, "Valor"), suma(f, "Valorado")
@@ -259,10 +328,15 @@ def procesar(ruta) -> dict:
                      "cartera_extranjero" if "EXTRANJERO" in r else
                      "cartera_local" if "LOCAL" in r else "cartera")
             totales[clave] = {"nominal": nom, "mercado": mer, "pct": pct}
+            zona = "exterior" if clave == "cartera_local" else None   # lo que sigue al total local es lo de afuera
             continue
         if r.startswith(("CARTERA DE LOS FONDOS", "INVERSIONES", "NOMINAL", "FUENTE", "NOTAS", "1.", "*"))                 or (nom is None and mer is None):
             continue
         grupo, moneda = clasificar(f["rotulo"])
+        # Manda la sección de la tabla, no sólo el rótulo: las «Letras del Tesoro del Estado (USD)» que
+        # aparecen desde oct-2026 están en el mercado EXTRANJERO, no son del Tesoro de Bolivia.
+        if zona == "exterior" and grupo != "soberanos_exterior":
+            grupo = "exterior_otros"
         instrumentos.append({"rotulo": f["rotulo"], "grupo": grupo, "moneda": moneda,
                              "nominal": nom or 0.0, "mercado": mer or 0.0, "pct": pct})
     # Algunos meses (2023) traen el TOTAL del mercado extranjero pero no la fila de su
@@ -280,7 +354,7 @@ def procesar(ruta) -> dict:
     for i in instrumentos:
         if i["pct"] is None and vf:
             i["pct"] = round(100 * i["mercado"] / vf, 2)
-    return {"instrumentos": instrumentos, "totales": totales, "miles": t["miles"],
+    return {"instrumentos": instrumentos, "totales": totales, "miles": t["miles"], "foto": t["foto"],
             "bloques": t["bloques"], "columnas": t["columnas"]}
 
 
@@ -292,6 +366,15 @@ def validar(mes: str, p: dict) -> list[str]:
     s = sum(i["mercado"] for i in p["instrumentos"])
     if abs(s - tot) > TOL * tot:
         err.append(f"{mes}: la suma de instrumentos ({s:,.0f}) no da el total de cartera ({tot:,.0f})")
+    if p.get("foto"):   # leído de una imagen: un dígito mal reconocido tiene que saltar
+        fuera = lambda i: i["grupo"] in ("soberanos_exterior", "exterior_otros")
+        for col in ("nominal", "mercado"):
+            for clave, partes in (("cartera_local", [i for i in p["instrumentos"] if not fuera(i)]),
+                                  ("cartera_extranjero", [i for i in p["instrumentos"] if fuera(i)]),
+                                  ("cartera", p["instrumentos"])):
+                dice, da = p["totales"].get(clave, {}).get(col), sum(i[col] for i in partes)
+                if dice is None or abs(dice - da) > 5:
+                    err.append(f"{mes}: leído de una imagen, {clave} ({col}) suma {da:,.0f} y la hoja dice {dice or 0:,.0f}")
     return err
 
 
@@ -324,13 +407,13 @@ def main() -> int:
     rotulos = list(previo.get("rotulos", []))
     meses = dict(previo.get("meses", {}))
     sin_lectura = dict(previo.get("meta", {}).get("sin_lectura", {}))
-    disponibles = meses_disponibles()
+    pedidos = set(sys.argv[1:])     # python aps_cartera.py 2026-07 2026-08 → vuelve a leer esos meses
+    disponibles = meses_disponibles(set(meses) - pedidos)
     if not disponibles:
         raise FuenteError("la APS no lista ningún Detalle de Cartera")
-    # Se bajan los meses que faltan (salvo los ya declarados ilegibles) y siempre los dos
-    # últimos, por si la APS los corrige.
-    rehacer = sorted({m for m in disponibles if m not in meses and m not in sin_lectura}
-                     | set(sorted(disponibles)[-2:]))
+    # Se bajan los meses que faltan, también los que no se pudieron leer antes (son pocos y el
+    # lector mejora), y siempre los dos últimos, por si la APS los corrige.
+    rehacer = sorted({m for m in disponibles if m not in meses or m in pedidos} | set(sorted(disponibles)[-2:]))
     errores = []
     for mes in rehacer:
         d = disponibles[mes]
@@ -349,6 +432,10 @@ def main() -> int:
         if e:
             errores.append((mes, e[0]))
             continue
+        if p["foto"]:   # el rótulo leído de una imagen se escribe igual que en los demás meses
+            for i in p["instrumentos"]:
+                iguales = [r for r in rotulos if r.endswith(f"({i['moneda']})")]
+                i["rotulo"] = next(iter(difflib.get_close_matches(i["rotulo"], iguales, 1, 0.9)), i["rotulo"])
         meses[mes] = {"archivo": d["nombre"], "url": d["url"], "huella": huella(crudo), **compactar(p, rotulos)}
         sin_lectura.pop(mes, None)
     # Un mes que no se puede leer o que no suma NO se publica ni se interpola: queda
@@ -383,7 +470,7 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    if len(sys.argv) > 1:   # prueba: python aps_cartera.py archivo.pdf
+    if len(sys.argv) > 1 and sys.argv[1].lower().endswith(".pdf"):   # prueba: python aps_cartera.py archivo.pdf
         p = procesar(sys.argv[1])
         print(json.dumps({"miles": p["miles"], "columnas": p["columnas"], "totales": p["totales"]}, ensure_ascii=False))
         for i in p["instrumentos"]:

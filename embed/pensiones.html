@@ -13,7 +13,9 @@
     .leyenda-proxy span{display:inline-flex;align-items:center;gap:6px}
     .sw-barra{display:inline-block;width:10px;height:10px;background:#E2E8F0}
     [data-theme="dark"] .sw-barra{background:#334155}
-    .sw-linea{display:inline-block;width:16px;height:0;border-top:2.5px solid #C71E1D}</style>
+    .sw-linea{display:inline-block;width:16px;height:0;border-top:2.5px solid #C71E1D}
+    .sw-linea.barra{width:10px;height:10px;border:0;background:#C71E1D}
+    .cab-proxy{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:6px 12px}</style>
   <script src="lib/echarts.min.js"></script>
   <script src="base.js"></script>
 </head>
@@ -44,8 +46,8 @@
     </div>
 
     <div class="sub-card">
-      <h3>¿Cuánto de la deuda del Tesoro con privados tienen los fondos?</h3>
-      <div class="sec-sub leyenda-proxy"><span><i class="sw-barra"></i>Deuda interna del TGN con el sector privado (MEFP)</span><span><i class="sw-linea"></i>Bonos y letras del TGN en los fondos, a valor de mercado (APS)</span><span>Millones de Bs</span></div>
+      <div class="cab-proxy"><h3>¿Cuánto de la deuda del Tesoro con privados tienen los fondos?</h3><div class="hz-grp" id="b-proxy"></div></div>
+      <div class="sec-sub leyenda-proxy"><span><i class="sw-barra"></i>Deuda interna del TGN con el sector privado (MEFP)</span><span><i class="sw-linea" id="sw-fondos"></i>Bonos y letras del TGN en los fondos, a valor de mercado (APS)</span><span>Millones de Bs</span></div>
       <div id="proxy"></div>
     </div>
 
@@ -56,9 +58,9 @@
   <script>
   (function () {
     const C = PF.C;
-    const estado = { vista: 'instrumento', medida: 'pct', idx: null };
-    const COLOR = { tgn: C.rojo, dpf: C.turquesa, bonos_privados: C.oro, fondos: C.petroleo, bcb: C.rojoClaro, exterior: C.gris };
-    const NOMBRE = { tgn: 'Tesoro (TGN)', dpf: 'Depósitos a plazo fijo', bonos_privados: 'Bonos privados', fondos: 'Cuotas de fondos', bcb: 'Banco Central', exterior: 'Exterior' };
+    const estado = { vista: 'instrumento', medida: 'pct', proxy: 'anual', idx: null };
+    const COLOR = { tgn: C.rojo, dpf: C.turquesa, bonos_privados: C.oro, fondos: C.petroleo, bcb: C.rojoClaro, exterior: C.gris, liquidez: C.grisOscuro };
+    const NOMBRE = { tgn: 'Tesoro (TGN)', dpf: 'Depósitos a plazo fijo', bonos_privados: 'Bonos privados', fondos: 'Cuotas de fondos', bcb: 'Banco Central', exterior: 'Exterior', liquidez: 'Liquidez' };
     const MONEDAS = [['BOB', 'Bolivianos', C.turquesa], ['UFV', 'UFV', C.petroleo], ['USD', 'Dólares', C.oro], ['MVDOL', 'MVDOL', C.oroOscuro]];
     let activas;
 
@@ -74,37 +76,50 @@
       const idx = function (k) { return S.meses.indexOf(k); };
       const huecos = M.filter(function (k) { return idx(k) < 0; });
       const n = S.meses.length - 1, vf = function (i) { return S.valor_fondos_usd[i]; };
+      // A bolivianos con el tipo de cambio que usó la propia APS ese mes (medido con el bono testigo).
+      const TC = S.tc_usado, enBs = function (usd, i) { return usd * TC[i] / 1e6; };
+      // Mes en que la APS dejó de convertir al tipo de cambio fijo: ahí los dólares caen y los bolivianos no.
+      const iTC = TC.findIndex(function (t, i) { return i > 0 && t > 1.05 * TC[i - 1]; });
       const i17 = idx(S.meses.find(function (m) { return m.endsWith('-12'); }));
       const Cm = S.comparacion_mefp, ult = Cm[Cm.length - 1], partes = Cm.map(function (x) { return x.participacion; });
 
       document.getElementById('kpis').innerHTML =
-        PF.kpi(PF.tinta(), 'Valor de los fondos', PF.num(vf(n) / 1e6, 0) + ' MM USD', PF.mes(S.meses[n]), 'flat') +
+        PF.kpi(PF.tinta(), 'Valor de los fondos', PF.num(enBs(vf(n), n), 0) + ' MM Bs', PF.mes(S.meses[n]) + ' · ' + PF.num(vf(n) / 1e6, 0) + ' MM USD', 'flat') +
         PF.kpi(C.rojo, 'Prestado al Tesoro', PF.num(100 * S.composicion_usd.tgn[n] / vf(n), 1) + '%', PF.mes(S.meses[i17]) + ': ' + PF.num(100 * S.composicion_usd.tgn[i17] / vf(i17), 1) + '%', 'up') +
         PF.kpi(C.rojoOscuro, 'De la deuda del TGN con privados', PF.num(ult.participacion, 0) + '%', 'la tienen los fondos · rango ' + PF.num(Math.min.apply(null, partes), 0) + '–' + PF.num(Math.max.apply(null, partes), 0) + '%', 'flat') +
         PF.kpi(C.turquesa, 'Invertido en bolivianos', PF.num(100 * S.moneda_usd.BOB[n] / vf(n), 0) + '%', 'la APS lo publica en dólares', 'flat');
 
       function lista() {
-        return estado.vista === 'instrumento' ? S.grupos.map(function (g) { return { k: g.clave, nombre: NOMBRE[g.clave], color: COLOR[g.clave], serie: S.composicion_usd[g.clave] }; })
-                                              : MONEDAS.map(function (m) { return { k: m[0], nombre: m[1], color: m[2], serie: S.moneda_usd[m[0]] }; });
+        // La última serie es lo que falta para el total: los recursos de alta liquidez, de los que la APS no dice la moneda.
+        if (estado.vista === 'instrumento') return S.grupos.map(function (g) { return { k: g.clave, nombre: NOMBRE[g.clave], color: COLOR[g.clave], serie: S.composicion_usd[g.clave] }; })
+          .concat([{ k: 'liquidez', nombre: NOMBRE.liquidez, color: COLOR.liquidez, serie: S.liquidez_usd }]);
+        return MONEDAS.map(function (m) { return { k: m[0], nombre: m[1], color: m[2], serie: S.moneda_usd[m[0]] }; })
+          .concat([{ k: 'sin', nombre: 'Sin detalle de moneda', color: C.gris, serie: S.meses.map(function (_, i) { return Math.max(0, vf(i) - MONEDAS.reduce(function (a, m) { return a + S.moneda_usd[m[0]][i]; }, 0)); }) }]);
       }
       function opciones() {
-        const d = PF.dk();
+        const d = PF.dk(), pct = estado.medida === 'pct', uni = estado.medida === 'usd' ? ' MM USD' : ' MM Bs';
+        const v2 = function (usd, i) { return pct ? 100 * usd / vf(i) : estado.medida === 'usd' ? usd / 1e6 : enBs(usd, i); };
         return {
-          grid: { left: 58, right: 18, top: 18, bottom: 40 },
+          grid: { left: 62, right: 18, top: 18, bottom: 40 },
           xAxis: PF.ejeTiempo(M),
-          yAxis: PF.ejeY(function (v) { return estado.medida === 'pct' ? PF.num(v, 0) + '%' : PF.corto(v) + ' MM'; }, estado.medida === 'pct' ? { max: 100 } : {}),
+          yAxis: PF.ejeY(function (v) { return pct ? PF.num(v, 0) + '%' : PF.corto(v) + ' MM'; }, pct ? { max: 100 } : {}),
           tooltip: PF.tooltip(function (ps) {
             const k = M[ps[0].dataIndex], i = idx(k);
             if (i < 0) return PF.ttTitulo(PF.mes(k)) + '<div style="font-size:11px;color:#E2DDD3">Sin lectura: el PDF de la APS de ese mes no se pudo leer.</div>';
             panel(i);
             let h = PF.ttTitulo(PF.mes(k));
-            ps.slice().reverse().forEach(function (q) { if (q.value != null) h += PF.ttFila(q.color, q.seriesName, estado.medida === 'pct' ? PF.num(q.value, 1) + '%' : PF.num(q.value, 0) + ' MM USD'); });
-            return h + PF.ttPie('Valor de los fondos: <strong style="color:#fff">' + PF.num(vf(i) / 1e6, 0) + ' MM USD</strong>');
+            ps.slice().reverse().forEach(function (q) { if (q.value != null) h += PF.ttFila(q.color, q.seriesName, pct ? PF.num(q.value, 1) + '%' : PF.num(q.value, 0) + uni); });
+            return h + PF.ttPie('Valor de los fondos: <strong style="color:#fff">' + PF.num(enBs(vf(i), i), 0) + ' MM Bs</strong> (' + PF.num(vf(i) / 1e6, 0) + ' MM USD)');
           }, { axisPointer: { type: 'line', lineStyle: { color: d ? '#475569' : '#94A3B8', type: 'dashed' } } }),
           series: lista().filter(function (s) { return activas.has(s.k); }).map(function (s, j) {
             return { name: s.nombre, type: 'line', stack: 'x', symbol: 'none', lineStyle: { width: 0 }, connectNulls: false,
                      areaStyle: { color: s.color, opacity: d ? 0.88 : 0.92 }, itemStyle: { color: s.color }, emphasis: { focus: 'series' },
-                     data: M.map(function (k) { const i = idx(k); if (i < 0) return null; return estado.medida === 'pct' ? 100 * s.serie[i] / vf(i) : s.serie[i] / 1e6; }),
+                     data: M.map(function (k) { const i = idx(k); return i < 0 ? null : v2(s.serie[i], i); }),
+                     // En dólares, 2026 parece un derrumbe: se dice en el gráfico qué es.
+                     markLine: j || estado.medida !== 'usd' || iTC < 0 ? undefined : { silent: true, symbol: 'none', data: [{ xAxis: S.meses[iTC] }],
+                       lineStyle: { color: d ? '#94A3B8' : '#475569', type: 'dashed', width: 1 },
+                       label: { position: 'insideEndTop', rotate: 0, align: 'right', offset: [-6, 26], fontFamily: 'Inter', fontSize: PF.pequeno() ? 9 : 10.5, fontWeight: 600, lineHeight: 14, color: d ? '#CBD5E1' : '#334155',
+                         formatter: 'El dólar pasa de Bs ' + PF.num(TC[iTC - 1], 2) + ' a ' + PF.num(TC[n], 2) + (enBs(vf(n), n) > enBs(vf(iTC - 1), iTC - 1) ? '\nEn bolivianos, el fondo sube' : '') } },
                      // Los meses sin lectura se ven como hueco gris, no como un corte del gráfico.
                      markArea: j ? undefined : { silent: true, itemStyle: { color: d ? 'rgba(148,163,184,.14)' : 'rgba(148,163,184,.18)' },
                        data: huecos.map(function (k) { const p = M.indexOf(k); return [{ xAxis: M[Math.max(0, p - 1)] }, { xAxis: M[Math.min(M.length - 1, p + 1)] }]; }) } };
@@ -119,7 +134,7 @@
       }
       pastillas();
       PF.botonera(document.getElementById('b-vista'), [['instrumento', 'Por instrumento'], ['moneda', 'Por moneda']], estado.vista, function (x) { estado.vista = x; pastillas(); g.redibujar(); });
-      PF.botonera(document.getElementById('b-medida'), [['pct', '% del fondo'], ['usd', 'Millones de USD']], estado.medida, function (x) { estado.medida = x; g.redibujar(); });
+      PF.botonera(document.getElementById('b-medida'), PF.pequeno() ? [['pct', '% del fondo'], ['bs', 'MM Bs'], ['usd', 'MM USD']] : [['pct', '% del fondo'], ['bs', 'Millones de Bs'], ['usd', 'Millones de USD']], estado.medida, function (x) { estado.medida = x; g.redibujar(); });
 
       function panel(i) {
         if (i === null || i === undefined) i = n;
@@ -128,10 +143,10 @@
         let h = '';
         ['tgn', 'dpf', 'bonos_privados', 'exterior'].forEach(function (k) {
           const v = S.composicion_usd[k][i];
-          h += PF.pb(COLOR[k], NOMBRE[k], PF.num(100 * v / vf(i), 1) + '%', PF.num(v / 1e6, 0) + ' MM USD' + (k === 'exterior' ? ' · ' + PF.num(100 * S.soberanos_usd[i] / (v || 1), 0) + '% en bonos soberanos de Bolivia (deuda externa para el MEFP).' : '.'));
+          h += PF.pb(COLOR[k], NOMBRE[k], PF.num(100 * v / vf(i), 1) + '%', PF.num(enBs(v, i), 0) + ' MM Bs' + (k === 'exterior' ? ' · ' + PF.num(100 * S.soberanos_usd[i] / (v || 1), 0) + '% en bonos soberanos de Bolivia (deuda externa para el MEFP).' : '.'));
         });
         const x = Cm.find(function (c) { return c.mes === S.meses[i]; });
-        const t = 'En <strong>' + PF.mes(S.meses[i]) + '</strong>, ' + PF.num(100 * S.composicion_usd.tgn[i] / vf(i), 0) + ' de cada 100 dólares de los fondos estaban prestados al Tesoro' +
+        const t = 'En <strong>' + PF.mes(S.meses[i]) + '</strong>, ' + PF.num(100 * S.composicion_usd.tgn[i] / vf(i), 0) + ' de cada 100 bolivianos de los fondos estaban prestados al Tesoro' +
           (x ? ', y los fondos tenían el <strong>' + PF.num(x.participacion, 0) + '%</strong> de toda la deuda del Tesoro con el sector privado.' : '.') +
           ' Cuando el Tesoro vende bonos en subasta, el ahorro previsional es su principal comprador.';
         document.getElementById('panel').innerHTML = h + PF.ctx(t);
@@ -140,35 +155,48 @@
 
       // Proxy: deuda del TGN con privados (MEFP) y lo que tienen los fondos (APS).
       const mesesC = di.meses.filter(function (m) { return m <= S.ultimo_mes; });
-      PF.montar(document.getElementById('proxy'), function () {
-        const d = PF.dk();
-        const sip = mesesC.map(function (m) { const x = Cm.find(function (y) { return y.mes === m; }); return x ? x.sip_tgn_mercado : null; });
-        const priv = mesesC.map(function (m) { return di.series.privado[di.meses.indexOf(m)]; });
+      const cierres = S.comparacion_anual.concat(/-12$/.test(ult.mes) ? [] : [ult]);
+      const gp = PF.montar(document.getElementById('proxy'), function () {
+        const d = PF.dk(), anual = estado.proxy === 'anual', K = anual ? cierres.map(function (c) { return c.mes; }) : mesesC;
+        document.getElementById('sw-fondos').classList.toggle('barra', anual);
+        const fila = function (m) { return (anual ? cierres : Cm).find(function (y) { return y.mes === m; }); };
+        const sip = K.map(function (m) { const x = fila(m); return x ? x.sip_tgn_mercado : null; });
+        const priv = K.map(function (m) { return anual ? fila(m).mefp_privado : di.series.privado[di.meses.indexOf(m)]; });
         return {
           grid: { left: 62, right: 18, top: 14, bottom: 40 },
-          xAxis: PF.ejeTiempo(mesesC, { boundaryGap: true }),
+          xAxis: anual ? PF.ejeX(K, { axisLabel: { fontFamily: 'Inter', fontSize: 10, fontWeight: 500, color: d ? '#555' : '#64748B', interval: 0,
+                           formatter: function (v) { return PF.cierre(v); } } }) : PF.ejeTiempo(K, { boundaryGap: true }),
           yAxis: PF.ejeY(function (v) { return PF.corto(v) + ' MM'; }),
           tooltip: PF.tooltip(function (ps) {
             const i = ps[0].dataIndex;
-            return PF.ttTitulo(PF.mes(mesesC[i])) + PF.ttFila(d ? '#64748B' : '#CBD5E1', 'Deuda del TGN con privados', PF.num(priv[i], 0) + ' MM Bs') +
+            return PF.ttTitulo(PF.mes(K[i])) + PF.ttFila(d ? '#64748B' : '#CBD5E1', 'Deuda del TGN con privados', PF.num(priv[i], 0) + ' MM Bs') +
               PF.ttFila(C.rojo, 'En los fondos de pensiones', sip[i] == null ? 'sin dato' : PF.num(sip[i], 0) + ' MM Bs') +
               PF.ttPie('Participación de los fondos: <strong style="color:#fff">' + (sip[i] == null ? '—' : PF.num(100 * sip[i] / priv[i], 1) + '%') + '</strong>');
           }),
-          series: [
+          // A fin de año, la parte de los fondos va DENTRO de la barra: es una porción de esa deuda.
+          series: anual ? [
+            { type: 'bar', name: 'MEFP', data: priv, barCategoryGap: '30%', itemStyle: { color: d ? '#334155' : '#E2E8F0' } },
+            { type: 'bar', name: 'APS', data: sip, barGap: '-100%', itemStyle: { color: C.rojo, opacity: d ? 0.88 : 0.92 }, z: 5,
+              label: { show: true, position: 'insideTop', color: '#fff', fontFamily: 'JetBrains Mono', fontSize: PF.pequeno() ? 8 : 11, fontWeight: 700,
+                formatter: function (q) { return PF.num(100 * sip[q.dataIndex] / priv[q.dataIndex], 0) + '%'; } } }
+          ] : [
             { type: 'bar', name: 'MEFP', data: priv, barCategoryGap: '22%', itemStyle: { color: d ? '#334155' : '#E2E8F0' } },
             { type: 'line', name: 'APS', data: sip, connectNulls: false, symbol: 'circle', symbolSize: 5, showSymbol: false, lineStyle: { color: C.rojo, width: 2.5 }, itemStyle: { color: C.rojo }, z: 5 }
           ]
         };
       });
 
+      PF.botonera(document.getElementById('b-proxy'), [['anual', 'Desde 2017'], ['mes', 'Mes a mes']], estado.proxy, function (x) { estado.proxy = x; gp.redibujar(); });
+
       const sinLectura = Object.keys(S.sin_lectura || {});
       PF.preguntas(document.getElementById('preguntas'), [
         ['¿De dónde salen estos datos?', 'De la <strong>APS</strong>: un PDF por mes, «Fondos del SIP – Detalle de Cartera». Hasta 2023 trae una tabla por AFP y casi siempre un consolidado; se usa el consolidado y, si falta, se suman las dos AFP. Cada mes se verifica que los instrumentos sumen el total del PDF.'],
-        ['¿Por qué en dólares?', 'Así publica la APS, aunque la mayor parte de la cartera esté en bolivianos. Para pasar a bolivianos se usa el mismo tipo de cambio que usó la APS, medido cada mes con un bono del Tesoro cuyo valor en bolivianos no cambia (Bs ' + PF.num(S.tc_usado[S.tc_usado.length - 1], 2) + ' por dólar).'],
+        ['¿En dólares o en bolivianos?', 'La APS publica todo en dólares, aunque la mayor parte de la cartera esté en bolivianos. Para volver a bolivianos se usa el mismo tipo de cambio que usó la APS, medido cada mes con un bono del Tesoro cuyo valor en bolivianos no cambia (Bs ' + PF.num(TC[n], 2) + ' por dólar en ' + PF.mes(S.meses[n]) + ').' +
+          (iTC > 0 ? ' Hasta ' + PF.mes(S.meses[iTC - 1]) + ' ese tipo de cambio era de Bs ' + PF.num(TC[iTC - 1], 2) + ': por eso, desde entonces, el valor de los fondos <strong>en dólares</strong> pasó de ' + PF.num(vf(iTC - 1) / 1e6, 0) + ' a ' + PF.num(vf(n) / 1e6, 0) + ' millones, mientras que <strong>en bolivianos</strong> subió de ' + PF.num(enBs(vf(iTC - 1), iTC - 1), 0) + ' a ' + PF.num(enBs(vf(n), n), 0) + ' millones. El mismo ahorro equivale a menos dólares.' : '')],
         ['¿Por qué valor de mercado?', 'La columna «valor nominal» cambió de definición con el traspaso de las AFP a la Gestora (mayo de 2023): antes el nominal de los bonos con cupones superaba al de mercado en torno a 9 %; después casi coinciden. El valor de mercado es parejo en todo el período.'],
-        ['¿Hay meses que faltan?', sinLectura.length ? sinLectura.length + ' meses no se pudieron leer (PDF escaneado o con el gráfico encima de la tabla): ' + sinLectura.map(PF.mes).join(', ') + '. Quedan como huecos: no se interpolan.' : 'No: todos los meses se leyeron.']
+        ['¿Hay meses que faltan?', sinLectura.length ? sinLectura.length + ' meses no se pudieron leer (PDF escaneado o con el gráfico encima de la tabla): ' + sinLectura.map(PF.mes).join(', ') + '. Quedan como huecos: no se interpolan.' : 'No: están los ' + S.meses.length + ' meses, de ' + PF.mes(S.meses[0]) + ' a ' + PF.mes(S.meses[n]) + '. La parte sin detalle de moneda son los recursos de alta liquidez y, entre mayo y agosto de 2023, las inversiones en el exterior, que esos PDF traen sólo como total.']
       ]);
-      document.getElementById('fuente').innerHTML = 'Fuente: <a href="' + S.fuente + '" target="_blank">APS — Inversiones del FCI</a> · <a href="' + di.meta.pagina + '" target="_blank">MEFP — Deuda interna del TGN</a> · Elaboración: Centro de Estudios POPULI · Datos al: ' + PF.mes(S.ultimo_mes);
+      document.getElementById('fuente').innerHTML = 'Fuente: <a href="' + S.fuente + '" target="_blank">APS — Inversiones del FCI</a> · <a href="' + di.meta.pagina + '" target="_blank">MEFP — Deuda interna del TGN</a> (cierres anteriores a ' + di.meses[0].slice(0, 4) + ': UDAPE) · Elaboración: Centro de Estudios POPULI · Datos al: ' + PF.mes(S.ultimo_mes);
     }).catch(function (e) { document.getElementById('chart').innerHTML = '<div class="loading" style="color:#C71E1D">No se pudieron cargar los datos: ' + e.message + '</div>'; });
   })();
   </script>

@@ -60,6 +60,10 @@
   PF.MES_L = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
   PF.mes = function (ym) { return PF.MES[+ym.slice(5, 7) - 1] + ' ' + ym.slice(0, 4); };
   PF.mesLargo = function (ym) { return PF.MES_L[+ym.slice(5, 7) - 1] + ' de ' + ym.slice(0, 4); };
+  PF.cierre = function (ym) {     // cierres de año en el eje: «2024» y, si el año no terminó, «Ago 2026»
+    const p = window.innerWidth <= 560;
+    return /-12$/.test(ym) ? (p ? "'" + ym.slice(2, 4) : ym.slice(0, 4)) : (p ? PF.MES[+ym.slice(5, 7) - 1] : PF.mes(ym));
+  };
   PF.trim = function (p) { return p.replace(/^(\d{4})-T(\d)$/, '$2T $1'); };
   PF.dia = function (iso) { const d = new Date(iso + 'T00:00:00'); return d.getDate() + ' ' + PF.MES[d.getMonth()].toLowerCase() + ' ' + d.getFullYear(); };
 
@@ -120,6 +124,17 @@
   PF.ttPie = function (html) {
     return '<div style="margin-top:6px;padding-top:5px;border-top:1px solid rgba(255,255,255,.15);font-size:10.5px;color:#E2DDD3">' + html + '</div>';
   };
+
+  // En pantallas angostas la barra de botones se parte: el rótulo («Medida:») viaja con su grupo.
+  document.addEventListener('DOMContentLoaded', function () {
+    document.querySelectorAll('.hz-bar > .hz-lbl').forEach(function (r) {
+      const g = r.nextElementSibling;
+      if (!g || !g.classList.contains('hz-grp')) return;
+      const par = document.createElement('div');
+      par.style.cssText = 'display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;margin-right:8px'; r.style.marginLeft = '';
+      r.parentNode.insertBefore(par, r); par.appendChild(r); par.appendChild(g);
+    });
+  });
 
   // ── Botoneras (medida / rango) y pastillas de serie ─────────────────────────
   PF.botonera = function (el, opciones, activo, alCambiar) {

@@ -14,6 +14,9 @@ Controles:
 - Las partes suman su subtotal y su total.
 - El total POR DEUDOR es igual al total POR ACREEDOR en cada período: son dos cortes
   del mismo stock (o flujo).
+- Una celda con un error de Excel en el archivo del BCB («#REF!») se recupera sólo si es
+  la única que falta en su suma: sale por diferencia con el subtotal y, si es una
+  transferencia neta, tiene que ser igual a desembolsos − servicio. Queda anotada.
 Nota: el BCB NO separa a China entre los bilaterales (va en «otros»). El detalle por
 país del TGN está en el cuadro del MEFP (deuda_tgn_mefp.py).
 Salida: data/deuda_externa.json
@@ -21,13 +24,14 @@ Salida: data/deuda_externa.json
 from __future__ import annotations
 
 import datetime as dt
+import json
 import re
 import sys
 from urllib.parse import quote
 
 import openpyxl
 
-from comun import (FUENTES, FuenteError, descargar, guardar_json, huella, norm, num,
+from comun import (DATA, FUENTES, FuenteError, descargar, guardar_json, huella, norm, num,
                    registrar, verificar_frescura)
 
 PAGINA = "https://www.bcb.gob.bo/?q=content/sector-externo-0"
@@ -64,7 +68,7 @@ TOL = 0.6   # millones de US$
 DESDE_ESTRICTO = 2017   # desde acá una suma que no cierra detiene todo; antes se registra
 
 
-def leer_hoja(ws, corte: str) -> tuple[list[str], dict, set]:
+def leer_hoja(ws, corte: str) -> tuple[list[str], dict, set, list]:
     filas = list(ws.iter_rows(values_only=True))
     es_periodo = lambda c: re.match(r"^\d{4}(-T[1-4])?$", str(c).strip()) if c is not None else None
     d0 = next((i for i, f in enumerate(filas) if f and es_periodo(f[0])), None)
@@ -97,7 +101,7 @@ def leer_hoja(ws, corte: str) -> tuple[list[str], dict, set]:
     faltan = sorted({c for _, c in mapa} - set(col))
     if faltan:
         raise FuenteError(f"{ws.title}: no encuentro las columnas {faltan} (rótulos: {list(etiquetas.values())})")
-    periodos, serie, prelim = [], {k: [] for k in col}, set()
+    periodos, serie, prelim, rotas = [], {k: [] for k in col}, set(), []
     for f in filas[d0:]:
         p = es_periodo(f[0]) if f else None
         if not p:
@@ -108,7 +112,24 @@ def leer_hoja(ws, corte: str) -> tuple[list[str], dict, set]:
             prelim.add(periodo)
         for k, j in col.items():
             serie[k].append(num(f[j]))
-    return periodos, serie, prelim
+            if isinstance(f[j], str) and f[j].startswith("#"):
+                rotas.append((k, periodo, f[j]))
+    return periodos, serie, prelim, rotas
+
+
+def recuperar(periodos: list[str], serie: dict, corte: str, rotas: list) -> list[tuple]:
+    """Completa por diferencia las celdas con error de Excel que son la única parte que falta
+    de una suma con su total. Devuelve [(clave, período, valor, lo que decía la celda)]."""
+    hechas = []
+    for k, p, dice in rotas:
+        i = periodos.index(p)
+        total, partes = next(((t, ps) for t, ps in SUMAS[corte] if k in ps), (None, []))
+        otras = [serie[x][i] for x in partes if x != k]
+        if total is None or serie[total][i] is None or any(v is None for v in otras):
+            raise FuenteError(f"{p}: la celda «{k}» dice {dice} y no hay cómo recuperarla")
+        serie[k][i] = serie[total][i] - sum(otras)
+        hechas.append((k, p, serie[k][i], dice))
+    return hechas
 
 
 def main() -> int:
@@ -117,6 +138,7 @@ def main() -> int:
     prelim_total = {"anual": set(), "trimestral": set()}
     huellas = {}
     discrepancias: list[str] = []
+    recuperadas: list[dict] = []
     for (concepto, corte), archivo in CUADROS.items():
         url = "https://www.bcb.gob.bo" + quote(BASE + archivo)
         ruta = FUENTES / "bcb_deuda_externa" / archivo
@@ -127,7 +149,9 @@ def main() -> int:
             frec = "trimestral" if "TRIM" in ws.title.upper() else "anual" if "ANUAL" in ws.title.upper() else None
             if frec is None:
                 continue
-            periodos, serie, prelim = leer_hoja(ws, corte)
+            periodos, serie, prelim, rotas = leer_hoja(ws, corte)
+            recuperadas += [{"cuadro": f"{concepto}_{corte}", "frecuencia": frec, "clave": k, "periodo": p,
+                             "valor": round(v, 2), "celda": dice} for k, p, v, dice in recuperar(periodos, serie, corte, rotas)]
             prelim_total[frec] |= prelim
             ref = periodos_ref.setdefault(frec, periodos)
             if periodos != ref:
@@ -160,13 +184,38 @@ def main() -> int:
                 x, y = d["total"][d["periodos"].index(p)], a["total"][a["periodos"].index(p)]
                 if abs((x or 0) - (y or 0)) > TOL:
                     raise FuenteError(f"{concepto} {frec} {p}: total por deudor {x} ≠ por acreedor {y}")
+    # Transferencia neta = desembolsos − servicio. Una celda recuperada tiene que cumplirlo; en el
+    # resto, si el propio BCB no lo cumple, se anota (no se corrige: no se sabe cuál es el errado).
+    valor = lambda frec, cuadro, k, p: salida[frec][cuadro][k][salida[frec][cuadro]["periodos"].index(p)] or 0
+    por_definicion = lambda frec, corte, k, p: (valor(frec, f"desembolsos_{corte}", k, p) - valor(frec, f"servicio_{corte}", k, p))
+    for r in recuperadas:
+        if r["cuadro"].startswith("transferencia_neta"):
+            otra = por_definicion(r["frecuencia"], r["cuadro"].split("_")[-1], r["clave"], r["periodo"])
+            if abs(otra - r["valor"]) > TOL:
+                raise FuenteError(f"{r['cuadro']} {r['clave']} {r['periodo']}: por diferencia da {r['valor']} y "
+                                  f"desembolsos − servicio da {otra:.2f}")
+        print(f"   celda recuperada: {r['cuadro']} {r['clave']} {r['periodo']} decía {r['celda']} → {r['valor']}")
+    for frec, cuadros in salida.items():
+        for corte in ("deudor", "acreedor"):
+            for p in cuadros[f"transferencia_neta_{corte}"]["periodos"]:
+                a, b = valor(frec, f"transferencia_neta_{corte}", "total", p), por_definicion(frec, corte, "total", p)
+                if abs(a - b) > TOL:
+                    discrepancias.append(f"transferencia_neta por {corte}, {frec} {p}: total {a:,.2f} vs "
+                                         f"desembolsos − servicio {b:,.2f}")
     ult_t = salida["trimestral"]["saldo_deudor"]["periodos"][-1]
+    ruta = DATA / "deuda_externa.json"
+    if ruta.exists():
+        antes = json.loads(ruta.read_text(encoding="utf-8"))
+        for frec in salida:
+            perdidos = sorted(set(antes[frec]["saldo_deudor"]["periodos"]) - set(salida[frec]["saldo_deudor"]["periodos"]))
+            if perdidos:
+                raise FuenteError(f"deuda externa {frec}: la lectura de hoy pierde {perdidos}; queda lo publicado")
     guardar_json("deuda_externa.json", {
         "meta": {"indicador": "Deuda externa pública de mediano y largo plazo",
                  "unidad": "millones de dólares", "fuente": "Banco Central de Bolivia (BCB)",
                  "pagina": PAGINA, "ultimo_trimestre": ult_t,
                  "preliminar": {k: sorted(v) for k, v in prelim_total.items()},
-                 "discrepancias_fuente": discrepancias,
+                 "discrepancias_fuente": discrepancias, "celdas_recuperadas": recuperadas,
                  "notas": {"china": "el BCB incluye a China en «bilateral_otros»",
                            "servicio": "capital + intereses y comisiones pagados",
                            "transferencia_neta": "desembolsos − servicio"}},
@@ -175,7 +224,7 @@ def main() -> int:
     registrar("deuda_externa", pagina=PAGINA, ultimo_dato=ult_t, huellas=huellas,
               discrepancias_fuente=len(discrepancias))
     for d in discrepancias:
-        print(f"   discrepancia de la fuente (anterior a {DESDE_ESTRICTO}): {d}")
+        print(f"   discrepancia de la fuente: {d}")
     s = salida["anual"]["saldo_deudor"]
     print(f"   deuda externa pública {s['periodos'][0]}–{s['periodos'][-1]} (trimestral hasta {ult_t}); "
           f"saldo {s['periodos'][-1]}: {s['total'][-1]:,.0f} MM US$ (Gob. Central {s['gobierno_central'][-1]:,.0f})")

@@ -5,7 +5,8 @@ Conciliación BCB ↔ MEFP: ¿dicen lo mismo las dos fuentes oficiales?
    pública por deudor. Se compara el TGN (MEFP) con el «Gobierno Central» (BCB) al cierre
    de cada trimestre. Resultado esperado: iguales (el BCB registra y el MEFP informa).
 2. DEUDA INTERNA CON EL BCB. El MEFP publica cuánto le debe el TGN al BCB; el BCB, su
-   crédito bruto al Gobierno Central. Se compara mes a mes y se describe la brecha.
+   crédito bruto al Gobierno Central. Se compara mes a mes (y en los cierres de año desde 2015,
+   con el dato del MEFP que conserva UDAPE) y se describe la brecha.
 3. COBERTURA. Qué deuda queda FUERA de cada fuente (lo que no está en ninguna no se
    puede sumar como si estuviera).
 
@@ -32,8 +33,8 @@ def cargar(nombre):
 
 
 def main() -> int:
-    de, det, di, bf = (cargar(n) for n in ("deuda_externa.json", "deuda_externa_tgn.json",
-                                           "deuda_interna.json", "bcb_financiamiento.json"))
+    de, det, di, dia, bf = (cargar(n) for n in ("deuda_externa.json", "deuda_externa_tgn.json", "deuda_interna.json",
+                                                "deuda_interna_anual.json", "bcb_financiamiento.json"))
     lineas = ["CONCILIACIÓN BCB ↔ MEFP — Monitor Fiscal POPULI", ""]
 
     # 1. Externa: TGN (MEFP, mensual) al cierre de trimestre vs Gobierno Central (BCB, trimestral).
@@ -74,6 +75,10 @@ def main() -> int:
         lineas.append(f"   {e['mes']}: MEFP {e['mefp_tgn_con_bcb']:>10,.0f} · BCB {e['bcb_credito_bruto_gc']:>10,.0f} · dif {e['diferencia']:+,.0f}")
     lineas.append(f"   ⇒ el BCB registra SIEMPRE más: entre {resumen['minimo']:,.0f} y {resumen['maximo']:,.0f} MM Bs "
                   f"(media {resumen['media']:,.0f}, {resumen['como_porcentaje_del_credito']}% del crédito), sin tendencia.")
+    cierres = [{"anio": a, "mefp_tgn_con_bcb": x, "bcb_credito_bruto_gc": y, "diferencia": round(y - x, 1)}
+               for a, x in zip(dia["anios"], dia["series"]["publico_financiero.bcb"]) if f"{a}-12" in bf["meses"]
+               for y in [bf["series"]["gobierno_central"]["bruto"][bf["meses"].index(f"{a}-12")]]]
+    lineas.append("   A fin de año (UDAPE, con datos del MEFP): " + " · ".join(f"{e['anio']} {e['diferencia']:+,.0f}" for e in cierres) + ".")
     lineas.append("   Las fuentes no permiten atribuir la brecha. Candidatos: intereses devengados no pagados o crédito del")
     lineas.append("   BCB a entidades del Gobierno Central distintas del TGN. NO es la deuda histórica (7.380, constante).")
     lineas.append("")
@@ -82,11 +87,12 @@ def main() -> int:
     cobertura = [
         {"componente": "Deuda externa pública (todos los deudores)", "fuente": "BCB", "desde": de["anual"]["saldo_deudor"]["periodos"][0]},
         {"componente": "Deuda externa del TGN por acreedor (con China)", "fuente": "MEFP", "desde": det["meses"][0]},
-        {"componente": "Deuda interna del TGN por tenedor", "fuente": "MEFP", "desde": di["meses"][0]},
+        {"componente": "Deuda interna del TGN por tenedor, mes a mes", "fuente": "MEFP", "desde": di["meses"][0]},
+        {"componente": "Deuda interna del TGN por tenedor, a fin de año", "fuente": "UDAPE (datos del MEFP)", "desde": str(dia["anios"][0])},
         {"componente": "Crédito del BCB al sector público (TGN y empresas públicas)", "fuente": "BCB", "desde": bf["meses"][0]},
     ]
     faltantes = [
-        "Deuda interna del TGN antes de dic-2022 (la página del MEFP no la publica).",
+        f"Deuda interna del TGN mes a mes antes de {di['meses'][0]} (el MEFP no la publica: sólo hay cierres de año).",
         "Cuánto de los bonos del TGN colocados en subasta tienen los fondos de pensiones (el MEFP no separa al comprador).",
         "Deuda interna de gobernaciones, municipios y empresas públicas con acreedores distintos del BCB.",
     ]
@@ -97,6 +103,7 @@ def main() -> int:
         lineas.append(f"   ✗ {f}")
 
     guardar_json("conciliacion.json", {"externa": externa, "interna_bcb": interna, "interna_resumen": resumen,
+                                       "interna_cierres": cierres,
                                        "cobertura": cobertura, "faltantes": faltantes})
     (RAIZ / "salidas").mkdir(exist_ok=True)
     (RAIZ / "salidas" / "conciliacion.txt").write_text("\n".join(lineas) + "\n", encoding="utf-8")

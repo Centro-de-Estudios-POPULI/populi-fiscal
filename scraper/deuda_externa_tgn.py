@@ -27,10 +27,10 @@ from urllib.parse import unquote
 
 import openpyxl
 
-from comun import (FUENTES, FuenteError, descargar, guardar_json, huella, norm, num,
-                   registrar, verificar_frescura)
+from comun import (FUENTES, MEFP, FuenteError, descargar, guardar_json, huella, listado_mefp,
+                   no_perder_periodos, norm, num, registrar, verificar_frescura, ya_conocidos)
 
-PAGINA = "https://www.economiayfinanzas.gob.bo/viceministerios/vtcp/deuda-externa-tgn?page={}"
+PAGINA = MEFP + "/viceministerios/vtcp/deuda-externa-tgn"
 MESES = ["ENERO", "FEBRERO", "MARZO", "ABRIL", "MAYO", "JUNIO", "JULIO", "AGOSTO", "SEPTIEMBRE",
          "OCTUBRE", "NOVIEMBRE", "DICIEMBRE"]
 MES_CORTO = {"ENE": 1, "FEB": 2, "MAR": 3, "ABR": 4, "MAY": 5, "JUN": 6, "JUL": 7, "AGO": 8,
@@ -69,25 +69,15 @@ def clave_acreedor(txt: str, avisos: list) -> str:
 
 
 def enlaces() -> list[dict]:
-    vistos, out = set(), []
-    for p in range(0, 6):
-        html = descargar(PAGINA.format(p), FUENTES / "mefp_deuda_externa" / f"_pagina{p}.html").decode("utf-8", "ignore")
-        nuevos = 0
-        for href in re.findall(r'href="([^"]+\.xlsx)"', html):
-            url = href if href.startswith("http") else "https://www.economiayfinanzas.gob.bo" + href
-            if url in vistos:
-                continue
-            vistos.add(url)
-            nombre = norm(unquote(url.split("/")[-1]).replace("_", " "))
-            anio = re.search(r"(20\d{2})", nombre)
-            mes = next((i + 1 for i, m in enumerate(MESES) if m in nombre), None)
-            if anio and mes:
-                carpeta = re.search(r"files/(\d{4}-\d{2})/", url)
-                out.append({"url": url, "anio": int(anio.group(1)), "mes": mes,
-                            "carpeta": carpeta.group(1) if carpeta else ""})
-                nuevos += 1
-        if not nuevos:
-            break
+    out = []
+    for url in dict.fromkeys(listado_mefp(PAGINA, FUENTES / "mefp_deuda_externa") + ya_conocidos("deuda_externa_tgn.json")):
+        nombre = norm(unquote(url.split("/")[-1]).replace("_", " "))
+        anio = re.search(r"(20\d{2})", nombre)
+        mes = next((i + 1 for i, m in enumerate(MESES) if m in nombre), None)
+        if anio and mes:
+            carpeta = re.search(r"files/(\d{4}-\d{2})/", url)
+            out.append({"url": url, "anio": int(anio.group(1)), "mes": mes,
+                        "carpeta": carpeta.group(1) if carpeta else ""})
     elegidos = []
     for anio in sorted({a["anio"] for a in out}):
         mes = max(a["mes"] for a in out if a["anio"] == anio)
@@ -195,15 +185,16 @@ def main() -> int:
         raise FuenteError(f"{len(errores)} sumas no cierran en la deuda externa del TGN")
     salida = {k: [None if v.get(m) is None else round(v[m], 1) for m in meses] for k, v in sorted(serie.items())}
     ult = meses[-1]
+    no_perder_periodos("deuda_externa_tgn.json", meses)
     guardar_json("deuda_externa_tgn.json", {
         "meta": {"indicador": "Deuda pública externa del TGN por acreedor (saldo a fin de mes)",
                  "unidad": "millones de dólares", "fuente": "Ministerio de Economía y Finanzas Públicas (MEFP), VTCP",
-                 "pagina": PAGINA.format(0), "ultimo_mes": ult, "nombres": nombres,
+                 "pagina": PAGINA, "ultimo_mes": ult, "nombres": nombres,
                  "archivos": procedencia, "avisos_fuente": list(dict.fromkeys(avisos)),
                  "revisiones": revisiones},
         "meses": meses, "series": salida,
     })
-    registrar("deuda_externa_tgn", pagina=PAGINA.format(0), ultimo_dato=ult, archivos=len(procedencia))
+    registrar("deuda_externa_tgn", pagina=PAGINA, ultimo_dato=ult, archivos=len(procedencia))
     top = sorted(((k.split(".")[1], v[-1]) for k, v in salida.items() if k.count(".") == 1 and v[-1]),
                  key=lambda x: -x[1])[:6]
     print(f"   deuda externa TGN {meses[0]}–{ult}: {salida['total'][-1]:,.1f} MM US$; mayores: "

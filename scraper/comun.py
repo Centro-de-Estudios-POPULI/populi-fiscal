@@ -1,7 +1,7 @@
 """
 Piezas comunes de los scrapers del Monitor Fiscal.
 
-Tres reglas que valen para todas las fuentes (aprendidas en los otros monitores):
+Cuatro reglas que valen para todas las fuentes (aprendidas en los otros monitores):
 
 1. DESCARGAR ≠ PUBLICAR. Si una descarga falla, el JSON anterior queda intacto: vale
    más el último dato bueno que un monitor vacío. El fallo se informa (código de salida
@@ -12,6 +12,9 @@ Tres reglas que valen para todas las fuentes (aprendidas en los otros monitores)
 3. LA SERIE TIENE QUE AVANZAR. Una fuente puede responder 200 con un archivo congelado
    (le pasó al TCO del BCB y al EMBI.xlsx viejo del Banco Central dominicano). Cada
    salida declara su último período y `verificar_frescura` falla si se queda atrás.
+4. LA SERIE NO ENCOGE. Si la lectura de hoy trae menos períodos que lo ya publicado, la
+   que falló es la lectura: `no_perder_periodos` la detiene antes de guardar. (La deuda
+   interna perdió y recuperó once meses de 2025 varias veces en dic-2026, en verde.)
 """
 from __future__ import annotations
 
@@ -69,6 +72,63 @@ def descargar(url: str, destino: Path, intentos: int = 4, referer: str | None = 
             print(f"   intento {i + 1}/{intentos} falló ({type(e).__name__}: {e}); espero {espera}s")
             time.sleep(espera)
     raise FuenteError(f"no se pudo descargar {url}: {ultimo}")
+
+
+MEFP = "https://www.economiayfinanzas.gob.bo"
+
+
+def listado_mefp(pagina: str, carpeta: Path, max_paginas: int = 12) -> list[str]:
+    """TODAS las direcciones .xlsx de un listado del Ministerio (p. ej. «deuda-interna-tgn»).
+
+    El listado va de a diez y ordenado por fecha, y entre archivos de la misma fecha el orden
+    cambia de una página a otra: uno sale en dos páginas y otro en ninguna. Medido el
+    29-dic-2026: 30 filas, 29 archivos; el escondido era el cierre de 2025 con el sector
+    privado. Si hay repetidos entre páginas se pide además año por año con el buscador
+    del propio listado, donde los empates caben en una sola página."""
+    def recorrer(titulo: str) -> tuple[list[str], int]:
+        urls, filas = [], 0
+        for p in range(max_paginas):
+            html = descargar(f"{pagina}?title={titulo}&field_fecha_value=&page={p}",
+                             carpeta / f"_lista_{titulo or 'todo'}_{p}.html").decode("utf-8", "ignore")
+            hallados = list(dict.fromkeys(h if h.startswith("http") else MEFP + h
+                                          for h in re.findall(r'href="([^"]+\.xlsx)"', html)))
+            if not hallados:
+                break
+            filas += len(hallados)
+            urls += [u for u in hallados if u not in urls]
+        return urls, filas
+
+    urls, filas = recorrer("")
+    if not urls:
+        raise FuenteError(f"{pagina}: el listado no trae ningún archivo")
+    if len(urls) < filas:
+        for anio in range(dt.date.today().year, 2019, -1):
+            urls += [u for u in recorrer(str(anio))[0] if u not in urls]
+            if len(urls) >= filas:
+                break
+        if len(urls) < filas:
+            print(f"   aviso: el listado tiene {filas} filas y sólo aparecen {len(urls)} archivos distintos")
+    return urls
+
+
+def ya_conocidos(nombre: str) -> list[str]:
+    """Archivos de la fuente con los que se armó lo publicado (`meta.archivos`): se suman al
+    listado de hoy, así un archivo que hoy no aparece no se lleva sus meses."""
+    ruta = DATA / nombre
+    if not ruta.exists():
+        return []
+    return [a["url"] for a in json.loads(ruta.read_text(encoding="utf-8")).get("meta", {}).get("archivos", [])]
+
+
+def no_perder_periodos(nombre: str, periodos: list[str]) -> None:
+    """Se llama ANTES de guardar: la serie nueva tiene que traer todos los meses ya publicados."""
+    ruta = DATA / nombre
+    if not ruta.exists():
+        return
+    perdidos = sorted(set(json.loads(ruta.read_text(encoding="utf-8")).get("meses", [])) - set(periodos))
+    if perdidos:
+        raise FuenteError(f"{nombre}: la lectura de hoy pierde {len(perdidos)} meses ya publicados "
+                          f"({perdidos[0]} a {perdidos[-1]}); queda lo publicado")
 
 
 def huella(contenido: bytes) -> str:

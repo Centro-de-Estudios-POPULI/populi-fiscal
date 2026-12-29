@@ -132,3 +132,5 @@
     table.tbl td{padding:3px 0;border-bottom:1px solid var(--border);color:var(--muted)}
     [data-theme="dark"] table.tbl td{border-color:var(--dark-border)}
     table.tbl td:last-child,table.tbl td:nth-child(2){text-align:right;font-family:'JetBrains Mono',monospace;font-weight:600;color:var(--text)}
+    /* En el teléfono la tarjeta crece con las pastillas: el gráfico no se aplasta si hay varias filas. */
+    @media(max-width:500px){.main-grid{grid-template-rows:auto auto}.chart-card{height:auto}#chart{flex:none;height:255px}}

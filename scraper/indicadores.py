@@ -13,6 +13,9 @@ Decisiones metodológicas (declaradas, no escondidas):
   (TCO) vigente en la fecha, del repositorio Dolar_Bolivia.
 - Deuda bruta del TGN = deuda externa del TGN (MEFP) + deuda interna del TGN (MEFP).
   Incluye la deuda con el BCB (que es parte del sector público): es deuda BRUTA.
+  Antes de que el MEFP publicara mes a mes se usan los cierres de año: la interna, de UDAPE
+  (datos del MEFP; coincide en 2022–2025) y la externa, del Gobierno Central según el BCB
+  (coincide con el MEFP en todos los trimestres comunes: ver conciliacion.json).
 Salida: data/indicadores.json
 """
 from __future__ import annotations
@@ -72,7 +75,7 @@ SIP_GRUPOS = [
 TGN_CAPITAL = ("tgn_bonos", "tgn_sin_cupones", "tgn_obligatorios", "tgn_letras")
 
 
-def sip_bloque(di: dict) -> dict:
+def sip_bloque(di: dict, dia: dict) -> dict:
     ruta = DATA / "sip_cartera.json"
     if not ruta.exists():
         return {}
@@ -118,18 +121,24 @@ def sip_bloque(di: dict) -> dict:
             comparacion.append({"mes": m, "sip_tgn_mercado": tgn_mer_bs[i], "sip_tgn_nominal": tgn_nom_bs[i],
                                 "mefp_privado": priv, "mefp_subasta": sub,
                                 "participacion": round(100 * tgn_mer_bs[i] / priv, 1) if priv else None})
+    # Lo mismo a fin de cada año, que llega a 2017 con los cierres de UDAPE.
+    anual = [{"mes": m, "sip_tgn_mercado": tgn_mer_bs[i], "mefp_privado": priv,
+              "participacion": round(100 * tgn_mer_bs[i] / priv, 1)}
+             for i, m in enumerate(meses) if m.endswith("-12")
+             for priv in ([di["series"]["privado"][di["meses"].index(m)]] if m in di["meses"] else
+                          [dia["series"]["privado"][dia["anios"].index(int(m[:4]))]] if int(m[:4]) in dia["anios"] else [])]
     return {"meses": meses, "valor_fondos_usd": valor, "liquidez_usd": liquidez,
             "grupos": [{"clave": k, "nombre": n} for k, n, _ in SIP_GRUPOS], "composicion_usd": comp,
             "moneda_usd": moneda, "soberanos_usd": soberanos, "tgn_capital_nominal_bs": tgn_nom_bs, "tgn_capital_mercado_bs": tgn_mer_bs,
             "tc_usado": tc_usado, "nominal_dudoso": [m for m, x in zip(meses, dudoso) if x],
-            "sin_lectura": d["meta"].get("sin_lectura", {}), "comparacion_mefp": comparacion,
+            "sin_lectura": d["meta"].get("sin_lectura", {}), "comparacion_mefp": comparacion, "comparacion_anual": anual,
             "fuente": d["meta"]["pagina"], "ultimo_mes": d["meta"]["ultimo_mes"]}
 
 
 def main() -> int:
-    spnf, pib, bf, de, det, di, embi, osf = (cargar(n) for n in (
+    spnf, pib, bf, de, det, di, dia, embi, osf = (cargar(n) for n in (
         "spnf.json", "pib.json", "bcb_financiamiento.json", "deuda_externa.json", "deuda_externa_tgn.json",
-        "deuda_interna.json", "embi.json", "bcb_osf.json"))
+        "deuda_interna.json", "deuda_interna_anual.json", "embi.json", "bcb_osf.json"))
     M = spnf["meses"]
     S = spnf["series"]
     pib_anual = {a["anio"]: a["pib"] for a in pib["anual"]}
@@ -178,15 +187,19 @@ def main() -> int:
             ext = {k: de_anual[k][i] for k in ("total", "gobierno_central", "empresas_publicas", "gobiernos_locales")}
             fila["deuda_externa"] = {"usd": ext, "tc": tc, "total_bs": round(ext["total"] * tc, 1),
                                      "total_pib": pct(ext["total"] * tc, y)}
-        # Deuda interna del TGN (MEFP), disponible desde dic-2022.
+        # Deuda interna del TGN: el MEFP desde dic-2022; antes, los cierres de año de UDAPE.
         dic = f"{a}-12"
-        if dic in di["meses"]:
-            j = di["meses"].index(dic)
-            interna = di["total"][j]
+        origen = (di, di["meses"].index(dic), "MEFP") if dic in di["meses"] else \
+                 (dia, dia["anios"].index(a), "UDAPE") if a in dia["anios"] else None
+        if origen:
+            d_, j, fuente = origen
+            interna = d_["total"][j]
             fila["deuda_interna_tgn"] = {"bs": interna, "pib": pct(interna, y),
-                                         "con_bcb": di["series"]["publico_financiero.bcb"][j]}
-            if dic in det["meses"]:
-                ext_tgn = det["series"]["total"][det["meses"].index(dic)] * tipo_cambio(f"{a}-12-31")
+                                         "con_bcb": d_["series"]["publico_financiero.bcb"][j], "fuente": fuente}
+            ext_usd = (det["series"]["total"][det["meses"].index(dic)] if dic in det["meses"] else
+                       de_anual["gobierno_central"][de_anual["periodos"].index(str(a))] if str(a) in de_anual["periodos"] else None)
+            if ext_usd is not None:
+                ext_tgn = ext_usd * tipo_cambio(f"{a}-12-31")
                 bruta = interna + ext_tgn
                 fila["deuda_bruta_tgn"] = {"bs": round(bruta, 1), "pib": pct(bruta, y),
                                            "externa_bs": round(ext_tgn, 1), "interna_bs": interna}
@@ -233,7 +246,7 @@ def main() -> int:
                         "latinoamerica": embi["series"]["Latinoamérica"][-1]},
     }
     # ── Fondos de pensiones (SIP, APS): composición y tenencia de papeles del TGN ─────
-    sip = sip_bloque(di)
+    sip = sip_bloque(di, dia)
 
     guardar_json("indicadores.json", {
         "meta": {"generado": dt.date.today().isoformat(), "ultimo_mes_spnf": ult,

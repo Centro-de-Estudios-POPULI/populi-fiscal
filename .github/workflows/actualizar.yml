@@ -8,6 +8,11 @@ on:
     # el lunes. Una segunda corrida el jueves cubre los días en que el WAF del BCB rechaza al runner.
     - cron: '17 13 * * 1,4'   # fuera de la hora en punto (GitHub atrasa más esas)
   workflow_dispatch:
+    inputs:
+      meses_aps:
+        description: 'Volver a leer estos meses de la cartera de la APS (p. ej. 2026-07 2026-08)'
+        required: false
+        default: ''
 
 permissions:
   contents: write
@@ -29,11 +34,20 @@ jobs:
       - name: Instalar dependencias
         run: pip install -r scraper/requirements.txt
 
+      # La APS publicó algún mes escaneado (una foto de la tabla): se lee con Tesseract.
+      - name: Lector de PDF escaneados
+        if: github.event.schedule != '30 12 * * 1-5'
+        continue-on-error: true
+        run: sudo apt-get update -q && sudo apt-get install -y -q tesseract-ocr
+
       - name: Correr scrapers
+        env:
+          MESES_APS: ${{ inputs.meses_aps }}
         run: |
           if [ "${{ github.event.schedule }}" = "30 12 * * 1-5" ]; then
             python scraper/actualizar.py --diario
           else
+            if [ -n "$MESES_APS" ]; then python scraper/aps_cartera.py $MESES_APS || echo "::warning::no se pudieron releer: $MESES_APS"; fi
             python scraper/actualizar.py
           fi
 

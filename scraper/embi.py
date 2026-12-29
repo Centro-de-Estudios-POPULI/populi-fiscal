@@ -19,6 +19,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 import re
+import statistics
 import sys
 
 import openpyxl
@@ -89,6 +90,25 @@ def validar(t: dict) -> None:
         raise FuenteError(f"spread de Bolivia fuera de rango: {min(bol)}–{max(bol)} pb")
 
 
+def saltos_de_un_pais(t: dict, desde: int, minimo: int = 40) -> list[dict]:
+    """Días en que un promedio salta y los países NO se movieron: lo arrastra uno solo (Venezuela entra,
+    sale o cambia de bonos en el índice). No se corrige la serie: se deja dicho junto al gráfico."""
+    col = lambda clave: next(c for c in t["series"] if norm(c) == clave)
+    lat, paises = t["series"][col("LATINO")], [c for c in t["series"] if norm(c) not in (*AGREGADOS, "RD-LATINO")]
+    salida = []
+    for i in range(desde + 1, len(lat)):
+        if lat[i] is None or lat[i - 1] is None or abs(lat[i] - lat[i - 1]) < minimo:
+            continue
+        cambios = sorted(((t["series"][p][i - 1], t["series"][p][i], p) for p in paises
+                          if None not in (t["series"][p][i - 1], t["series"][p][i])), key=lambda c: -abs(c[1] - c[0]))
+        if len(cambios) < 8 or statistics.median(abs(b - a) for a, b, _ in cambios) >= 10:
+            continue                                      # se movió toda la región: es el mercado
+        antes, despues, pais = cambios[0]
+        salida.append({"fecha": t["fechas"][i].isoformat(), "antes": lat[i - 1], "despues": lat[i],
+                       "pais": pais, "pais_antes": antes, "pais_despues": despues})
+    return salida
+
+
 def main() -> int:
     urls = list(dict.fromkeys(CANDIDATAS + candidatas_desde_api()))
     mejor = None
@@ -144,7 +164,7 @@ def main() -> int:
             "url": url, "pagina": PAGINA,
             "ultimo_dato": ultimo.isoformat(),
         },
-        "fechas": fechas, "series": diario,
+        "fechas": fechas, "series": diario, "saltos_de_un_pais": saltos_de_un_pais(t, i0),
         "region": {"fecha": ultimo.isoformat(), "fecha_hace_un_anio": t["fechas"][j_1a].isoformat(),
                    "paises": paises},
     })

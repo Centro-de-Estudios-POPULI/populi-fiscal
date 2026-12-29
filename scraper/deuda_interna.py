@@ -9,7 +9,8 @@ Dos formatos:
 - 2023–2025, dos archivos de cierre por año, «…CON EL SECTOR PUBLICO_BS_DICIEMBRE» y
   «…CON EL SECTOR PRIVADO_BS_DICIEMBRE».
 Cada hoja «Saldo» trae diciembre del año anterior + los meses del año ⇒ serie mensual
-desde diciembre de 2022. Lo anterior a 2022 NO está en la página del MEFP.
+desde diciembre de 2022. Lo anterior NO está en la página del MEFP mes a mes: los cierres de
+año salen de UDAPE (`deuda_interna_anual.py`).
 
 Trampas que se cuidan:
 - Los meses que todavía no pasaron vienen con 0, no vacíos: se cortan en el mes del
@@ -31,10 +32,10 @@ from urllib.parse import unquote
 
 import openpyxl
 
-from comun import (FUENTES, FuenteError, descargar, guardar_json, huella, norm, num,
-                   registrar, verificar_frescura)
+from comun import (FUENTES, MEFP, FuenteError, descargar, guardar_json, huella, listado_mefp,
+                   no_perder_periodos, norm, num, registrar, verificar_frescura, ya_conocidos)
 
-PAGINA = "https://www.economiayfinanzas.gob.bo/viceministerios/vtcp/deuda-interna-tgn?title=&field_fecha_value=&page={}"
+PAGINA = MEFP + "/viceministerios/vtcp/deuda-interna-tgn"
 MESES = ["ENERO", "FEBRERO", "MARZO", "ABRIL", "MAYO", "JUNIO", "JULIO", "AGOSTO", "SEPTIEMBRE",
          "OCTUBRE", "NOVIEMBRE", "DICIEMBRE"]
 MES_CORTO = {"ENE": 1, "FEB": 2, "MAR": 3, "ABR": 4, "MAY": 5, "JUN": 6, "JUL": 7, "AGO": 8,
@@ -75,29 +76,20 @@ NOMBRES = {
 
 
 def enlaces() -> list[dict]:
-    """Recorre las páginas del listado y clasifica cada Excel en bolivianos."""
-    vistos, out = set(), []
-    for p in range(0, 8):
-        html = descargar(PAGINA.format(p), FUENTES / "mefp_deuda_interna" / f"_pagina{p}.html").decode("utf-8", "ignore")
-        nuevos = 0
-        for href in re.findall(r'href="([^"]+\.xlsx)"', html):
-            url = href if href.startswith("http") else "https://www.economiayfinanzas.gob.bo" + href
-            if url in vistos:
-                continue
-            vistos.add(url)
-            nombre = norm(unquote(url.split("/")[-1]).replace("_", " "))
-            if not re.search(r"\bBS\b", nombre):
-                continue   # la versión «MO» (moneda de origen) no se usa
-            anio = re.search(r"(20\d{2})", nombre)
-            mes = next((i + 1 for i, m in enumerate(MESES) if m in nombre), None)
-            if not anio or not mes:
-                continue
-            tipo = "publico" if "SECTOR PUBLICO" in nombre else "privado" if "SECTOR PRIVADO" in nombre else "total"
-            out.append({"url": url, "anio": int(anio.group(1)), "mes": mes, "tipo": tipo,
-                        "carpeta": re.search(r"files/(\d{4}-\d{2})/", url).group(1) if re.search(r"files/(\d{4}-\d{2})/", url) else ""})
-            nuevos += 1
-        if not nuevos:
-            break
+    """Clasifica cada Excel en bolivianos del listado (y los que ya se conocían)."""
+    out = []
+    for url in dict.fromkeys(listado_mefp(PAGINA, FUENTES / "mefp_deuda_interna") + ya_conocidos("deuda_interna.json")):
+        nombre = norm(unquote(url.split("/")[-1]).replace("_", " "))
+        if not re.search(r"\bBS\b", nombre):
+            continue   # la versión «MO» (moneda de origen) no se usa
+        anio = re.search(r"(20\d{2})", nombre)
+        mes = next((i + 1 for i, m in enumerate(MESES) if m in nombre), None)
+        if not anio or not mes:
+            continue
+        tipo = "publico" if "SECTOR PUBLICO" in nombre else "privado" if "SECTOR PRIVADO" in nombre else "total"
+        carpeta = re.search(r"files/(\d{4}-\d{2})/", url)
+        out.append({"url": url, "anio": int(anio.group(1)), "mes": mes, "tipo": tipo,
+                    "carpeta": carpeta.group(1) if carpeta else ""})
     return out
 
 
@@ -222,18 +214,20 @@ def main() -> int:
     total = [round(sum(serie[s].get(m) or 0 for s in SECTORES.values()), 1) for m in meses]
     salida = {k: [None if v.get(m) is None else round(v[m], 1) for m in meses] for k, v in sorted(serie.items())}
     ult = meses[-1]
+    no_perder_periodos("deuda_interna.json", meses)
     guardar_json("deuda_interna.json", {
         "meta": {"indicador": "Deuda pública interna del TGN, por tenedor e instrumento (saldo a fin de mes)",
                  "unidad": "millones de bolivianos", "fuente": "Ministerio de Economía y Finanzas Públicas (MEFP), VTCP",
-                 "pagina": PAGINA.format(0), "ultimo_mes": ult, "nombres": NOMBRES,
+                 "pagina": PAGINA, "ultimo_mes": ult, "nombres": NOMBRES,
                  "notas": {"afps": "«AFPs» son los Bonos AFP de la reforma de 1997 (hoy en cero). Los bonos que los fondos "
                                    "de pensiones compran en subasta están dentro de «Mercado financiero (subasta)», sin "
                                    "separar al comprador.",
-                           "cobertura": "La página del MEFP publica esta serie desde diciembre de 2022."},
+                           "cobertura": "La página del MEFP publica esta serie desde diciembre de 2022; los cierres de año "
+                                        "anteriores están en deuda_interna_anual.json."},
                  "archivos": procedencia, "avisos_fuente": avisos},
         "meses": meses, "total": total, "series": salida,
     })
-    registrar("deuda_interna", pagina=PAGINA.format(0), ultimo_dato=ult, archivos=len(procedencia))
+    registrar("deuda_interna", pagina=PAGINA, ultimo_dato=ult, archivos=len(procedencia))
     i = meses.index(ult)
     print(f"   deuda interna TGN {meses[0]}–{ult}: {total[i]:,.0f} MM Bs "
           f"(BCB {salida['publico_financiero.bcb'][i]:,.0f}; privado {salida['privado'][i]:,.0f})")

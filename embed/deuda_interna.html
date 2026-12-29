@@ -15,11 +15,12 @@
   <div class="wrap">
     <div class="sec-hd">
       <div class="sec-title"><span class="accent-bar"></span>Deuda Interna del Tesoro</div>
-      <div class="sec-sub">Saldo de la deuda del Tesoro General de la Nación con acreedores dentro del país, a fin de mes (millones de Bs): quién tiene los papeles del Tesoro</div>
+      <div class="sec-sub">Saldo de la deuda del Tesoro General de la Nación con acreedores dentro del país (millones de Bs): quién tiene los papeles del Tesoro, desde 2017</div>
     </div>
 
     <div class="hz-bar">
       <span class="hz-lbl">Ver:</span><div class="hz-grp" id="b-vista"></div>
+      <span class="hz-lbl" style="margin-left:8px">Período:</span><div class="hz-grp" id="b-periodo"></div>
       <span class="hz-lbl" style="margin-left:8px">Medida:</span><div class="hz-grp" id="b-medida"></div>
     </div>
 
@@ -44,91 +45,126 @@
   <script>
   (function () {
     const C = PF.C;
-    const estado = { vista: 'tenedor', medida: 'bs', idx: null };
+    const estado = { vista: 'tenedor', periodo: 'anual', medida: 'bs', idx: null };
     // El BCB en la familia roja; el mercado en la turquesa: de un vistazo, cuánto del Tesoro
     // se financia con emisión y cuánto con ahorro.
     const VISTAS = {
       tenedor: [['publico_financiero.bcb', 'Banco Central', C.rojo], ['privado.mercado_financiero', 'Mercado (subasta)', C.turquesa],
-                ['privado.fondos', 'Fondos', C.oro], ['resto', 'Otros', C.gris]],
+                ['privado.afps', 'Bonos AFP', C.petroleo], ['privado.fondos', 'Fondos', C.oro], ['resto', 'Otros', C.gris]],
       bcb: [['publico_financiero.bcb.bt_no_negociables', 'BCB · bonos no negociables', C.rojo], ['publico_financiero.bcb.bt_negociables', 'BCB · bonos negociables', C.rojoClaro],
             ['publico_financiero.bcb.bt_credito_emergencia', 'BCB · crédito de emergencia', C.rojoOscuro], ['historica', 'BCB · deuda histórica y títulos', C.oro],
             ['privado', 'Sector privado', C.petroleo], ['resto2', 'Otros', C.gris]]
     };
     let activas;
 
-    PF.cargar(['deuda_interna.json', 'bcb_osf.json', 'conciliacion.json', 'indicadores.json']).then(function (r) {
-      const di = r[0], osf = r[1], conc = r[2], ind = r[3];
-      const M = di.meses, S = di.series, N = M.length - 1;
-      const val = function (k, i) {
-        if (k === 'resto') return di.total[i] - S['publico_financiero.bcb'][i] - S['privado.mercado_financiero'][i] - S['privado.fondos'][i];
-        if (k === 'historica') return S['publico_financiero.bcb.deuda_historica_a'][i] + S['publico_financiero.bcb.deuda_historica_b'][i] + S['publico_financiero.bcb.titulos_bcb'][i];
-        if (k === 'resto2') return di.total[i] - S['publico_financiero.bcb'][i] - S['privado'][i];
-        return S[k][i];
+    PF.cargar(['deuda_interna.json', 'bcb_osf.json', 'conciliacion.json', 'indicadores.json', 'deuda_interna_anual.json']).then(function (r) {
+      const di = r[0], osf = r[1], conc = r[2], ind = r[3], da = r[4];
+      const PIB = {}; ind.anual.forEach(function (a) { PIB[a.anio] = a.pib; });
+      // Las dos lecturas del mismo saldo, con las mismas claves:
+      //   mes   → la serie mensual del MEFP, desde diciembre de 2022;
+      //   anual → cierres de año desde 2017 (UDAPE, con datos del MEFP) y, al final, el último mes.
+      // Los cierres van en barras: entre uno y otro no hay dato, y una línea lo inventaría.
+      const mesN = di.meses.length - 1, ultMes = di.meses[mesN], SM = Object.assign({}, di.series);
+      SM['publico_financiero.bcb.historica_y_titulos'] = di.meses.map(function (_, i) {
+        return SM['publico_financiero.bcb.deuda_historica_a'][i] + SM['publico_financiero.bcb.deuda_historica_b'][i] + SM['publico_financiero.bcb.titulos_bcb'][i];
+      });
+      // Cada año sale del MEFP si su diciembre ya está en la serie mensual; si no, de UDAPE. El año en curso, su último mes.
+      const puntos = [], SA = {};
+      for (let a = ind.anual[0].anio; a <= +ultMes.slice(0, 4); a++) {
+        const j = di.meses.indexOf(a + '-12'), u = da.anios.indexOf(a);
+        if (j >= 0) puntos.push({ clave: a + '-12', mes: j });
+        else if (u >= 0) puntos.push({ clave: a + '-12', udape: u });
+        else if (ultMes.slice(0, 4) === String(a)) puntos.push({ clave: ultMes, mes: mesN });
+      }
+      const cierre = function (deUdape, delMefp) { return puntos.map(function (p) { return p.udape === undefined ? delMefp[p.mes] : deUdape[p.udape]; }); };
+      Object.keys(da.series).forEach(function (k) { if (SM[k]) SA[k] = cierre(da.series[k], SM[k]); });
+      const DATOS = {
+        mes: { claves: di.meses, total: di.total, S: SM },
+        anual: { claves: puntos.map(function (p) { return p.clave; }), total: cierre(da.total, di.total), S: SA }
       };
-      const medida = function (v, i) { return estado.medida === 'pct' ? 100 * v / di.total[i] : v; };
-      const j12 = M.indexOf((+M[N].slice(0, 4) - 1) + M[N].slice(4));
-      const bcb = S['publico_financiero.bcb'], priv = S['privado'];
-      const ua = ind.anual[ind.anual.length - 1];
+      const D = function () { return DATOS[estado.periodo]; };
+      const val = function (k, i) {
+        const x = D(), s = x.S;
+        if (k === 'resto') return x.total[i] - s['publico_financiero.bcb'][i] - s['privado.mercado_financiero'][i] - s['privado.fondos'][i] - s['privado.afps'][i];
+        if (k === 'historica') return s['publico_financiero.bcb.historica_y_titulos'][i];
+        if (k === 'resto2') return x.total[i] - s['publico_financiero.bcb'][i] - s['privado'][i];
+        return s[k][i];
+      };
+      // Los Bonos AFP se terminaron de pagar en 2022: en la serie mensual no hay nada que mostrar.
+      const partesDe = function () { return VISTAS[estado.vista].filter(function (p) { return p[0] !== 'privado.afps' || estado.periodo === 'anual'; }); };
+      const medida = function (v, i) { return estado.medida === 'pct' ? 100 * v / D().total[i] : v; };
+      const j12 = di.meses.indexOf((+ultMes.slice(0, 4) - 1) + ultMes.slice(4));
+      const bcb = SM['publico_financiero.bcb'], priv = SM['privado'], N = mesN, M = di.meses, A = DATOS.anual;
+      const ua = ind.anual[ind.anual.length - 1], pa = ind.anual[0];
 
       document.getElementById('kpis').innerHTML =
         PF.kpi(PF.tinta(), 'Deuda interna del TGN', PF.num(di.total[N], 0) + ' MM', PF.mes(M[N]) + (j12 >= 0 ? ' · ' + PF.signo(100 * (di.total[N] / di.total[j12] - 1), 1) + '% 12m' : ''), 'up') +
-        PF.kpi(C.rojo, 'En manos del BCB', PF.num(100 * bcb[N] / di.total[N], 0) + '%', PF.num(bcb[N], 0) + ' MM · ' + PF.mes(M[0]) + ': ' + PF.num(100 * bcb[0] / di.total[0], 0) + '%', 'up') +
+        PF.kpi(C.rojo, 'En manos del BCB', PF.num(100 * bcb[N] / di.total[N], 0) + '%', PF.num(bcb[N], 0) + ' MM · ' + PF.mes(A.claves[0]) + ': ' + PF.num(100 * A.S['publico_financiero.bcb'][0] / A.total[0], 0) + '%', 'up') +
         PF.kpi(C.turquesa, 'Sector privado', PF.num(priv[N], 0) + ' MM', PF.num(100 * priv[N] / di.total[N], 0) + '% del total', 'flat') +
-        PF.kpi(C.rojoOscuro, 'Deuda bruta del TGN', PF.num(ua.deuda_bruta_tgn.pib, 1) + '% PIB', 'interna + externa · dic ' + ua.anio, 'up');
+        PF.kpi(C.rojoOscuro, 'Deuda bruta: interna + externa', PF.num(ua.deuda_bruta_tgn.pib, 1) + '% PIB', 'Dic ' + ua.anio + ' · Dic ' + pa.anio + ': ' + PF.num(pa.deuda_bruta_tgn.pib, 0) + '%', 'up');
 
       function opciones() {
-        const d = PF.dk(), partes = VISTAS[estado.vista];
+        const d = PF.dk(), x = D(), anual = estado.periodo === 'anual';
         return {
           grid: { left: 62, right: 18, top: 18, bottom: 40 },
-          xAxis: PF.ejeTiempo(M),
+          xAxis: anual ? PF.ejeX(x.claves, { axisLabel: { fontFamily: 'Inter', fontSize: 10, fontWeight: 500, color: d ? '#555' : '#64748B', interval: 0,
+                           formatter: function (v) { return PF.cierre(v); } } })
+                       : PF.ejeTiempo(x.claves),
           yAxis: PF.ejeY(function (v) { return estado.medida === 'pct' ? PF.num(v, 0) + '%' : PF.corto(v) + ' MM'; }, estado.medida === 'pct' ? { max: 100 } : {}),
           tooltip: PF.tooltip(function (ps) {
             const i = ps[0].dataIndex; panel(i);
-            let h = PF.ttTitulo(PF.mes(M[i]));
+            let h = PF.ttTitulo(PF.mes(x.claves[i]));
             ps.slice().reverse().forEach(function (q) { h += PF.ttFila(q.color, q.seriesName, estado.medida === 'pct' ? PF.num(q.value, 1) + '%' : PF.num(q.value, 0) + ' MM Bs'); });
-            return h + PF.ttPie('Total: <strong style="color:#fff">' + PF.num(di.total[i], 0) + ' MM Bs</strong>');
-          }, { axisPointer: { type: 'line', lineStyle: { color: d ? '#475569' : '#94A3B8', type: 'dashed' } } }),
-          series: partes.filter(function (pt) { return activas.has(pt[0]); }).map(function (pt) {
-            return { name: pt[1], type: 'line', stack: 'x', smooth: true, smoothMonotone: 'x', symbol: 'none', lineStyle: { width: 0 },
-                     areaStyle: { color: pt[2], opacity: d ? 0.88 : 0.92 }, itemStyle: { color: pt[2] }, emphasis: { focus: 'series' },
-                     data: M.map(function (_, i) { return medida(val(pt[0], i), i); }) };
+            return h + PF.ttPie('Total: <strong style="color:#fff">' + PF.num(x.total[i], 0) + ' MM Bs</strong>');
+          }, anual ? {} : { axisPointer: { type: 'line', lineStyle: { color: d ? '#475569' : '#94A3B8', type: 'dashed' } } }),
+          series: partesDe().filter(function (pt) { return activas.has(pt[0]); }).map(function (pt) {
+            const datos = x.claves.map(function (_, i) { return medida(val(pt[0], i), i); });
+            return anual ? { name: pt[1], type: 'bar', stack: 'x', barCategoryGap: '30%', itemStyle: { color: pt[2], opacity: d ? 0.88 : 0.92 }, emphasis: { focus: 'series' }, data: datos }
+                         : { name: pt[1], type: 'line', stack: 'x', smooth: true, smoothMonotone: 'x', symbol: 'none', lineStyle: { width: 0 },
+                             areaStyle: { color: pt[2], opacity: d ? 0.88 : 0.92 }, itemStyle: { color: pt[2] }, emphasis: { focus: 'series' }, data: datos };
           })
         };
       }
-      activas = new Set(VISTAS.tenedor.map(function (p) { return p[0]; }));
+      activas = new Set(partesDe().map(function (p) { return p[0]; }));
       const g = PF.montar(document.getElementById('chart'), opciones);
       function pastillas() {
-        activas = new Set(VISTAS[estado.vista].map(function (p) { return p[0]; }));
-        PF.pastillas(document.getElementById('pastillas'), VISTAS[estado.vista].map(function (p) { return { k: p[0], nombre: p[1], color: p[2] }; }), activas, function () { g.redibujar(); });
+        activas = new Set(partesDe().map(function (p) { return p[0]; }));
+        PF.pastillas(document.getElementById('pastillas'), partesDe().map(function (p) { return { k: p[0], nombre: p[1], color: p[2] }; }), activas, function () { g.redibujar(); });
       }
       pastillas();
       PF.botonera(document.getElementById('b-vista'), [['tenedor', 'Por tenedor'], ['bcb', 'Papeles del BCB']], estado.vista, function (x) { estado.vista = x; pastillas(); g.redibujar(); });
+      PF.botonera(document.getElementById('b-periodo'), [['anual', 'Desde 2017'], ['mes', 'Mes a mes']], estado.periodo, function (x) { estado.periodo = x; pastillas(); g.redibujar(); panel(); });
       PF.botonera(document.getElementById('b-medida'), [['bs', 'Millones de Bs'], ['pct', '% del total']], estado.medida, function (x) { estado.medida = x; g.redibujar(); });
 
       function panel(i) {
-        if (i === null || i === undefined) i = N;
+        const x = D(), K = x.claves, s = x.S, b = s['publico_financiero.bcb'];
+        if (i === null || i === undefined) i = K.length - 1;
         estado.idx = i;
-        document.getElementById('panel-fecha').textContent = PF.mes(M[i]);
-        const tot = di.total[i], nn = S['publico_financiero.bcb.bt_no_negociables'][i];
-        let h = PF.pb(C.rojo, 'Banco Central de Bolivia', PF.num(bcb[i], 0) + ' MM Bs', '<strong>' + PF.num(100 * bcb[i] / tot, 1) + '%</strong> del total; ' + PF.num(100 * nn / bcb[i], 0) + '% de eso en bonos <strong>no negociables</strong>.') +
-                PF.pb(C.turquesa, 'Mercado (subasta)', PF.num(S['privado.mercado_financiero'][i], 0) + ' MM Bs', 'Bonos «C» vendidos en subasta: sobre todo los compran los fondos de pensiones (ver el gráfico de pensiones).') +
-                PF.pb(PF.tinta(), 'Total', PF.num(tot, 0) + ' MM Bs', 'En ' + PF.mes(M[0]) + ': ' + PF.num(di.total[0], 0) + ' MM Bs.');
-        const crec = di.total[i] - di.total[0], crecB = bcb[i] - bcb[0];
-        const t = i > 0 ? 'Desde ' + PF.mes(M[0]) + ' la deuda interna del Tesoro creció <strong>' + PF.num(crec, 0) + ' millones de Bs</strong>, y <strong>' + PF.num(100 * crecB / crec, 0) +
+        document.getElementById('panel-fecha').textContent = PF.mes(K[i]);
+        const tot = x.total[i], nn = s['publico_financiero.bcb.bt_no_negociables'][i], afp = s['privado.afps'][i];
+        // Sólo los cierres de año tienen un PIB con el que compararse.
+        const delPib = function (j) { const y = /-12$/.test(K[j]) ? PIB[+K[j].slice(0, 4)] : null; return y ? ', el <strong>' + PF.num(100 * x.total[j] / y, 1) + '%</strong> del PIB' : ''; };
+        const ref = function (j) { return 'En ' + PF.mes(K[j]) + ': ' + PF.num(x.total[j], 0) + ' MM Bs' + delPib(j) + '. '; };
+        let c = K.length - 1; while (c > 0 && (K[c] >= K[i] || !delPib(c))) c--;      // el último cierre anterior con PIB
+        let h = PF.pb(C.rojo, 'Banco Central de Bolivia', PF.num(b[i], 0) + ' MM Bs', '<strong>' + PF.num(100 * b[i] / tot, 1) + '%</strong> del total; ' + PF.num(100 * nn / b[i], 0) + '% de eso en bonos <strong>no negociables</strong>.') +
+                PF.pb(C.turquesa, 'Mercado (subasta)', PF.num(s['privado.mercado_financiero'][i], 0) + ' MM Bs', 'Bonos «C» vendidos en subasta: sobre todo los compran los fondos de pensiones (ver el gráfico de pensiones).' + (afp > 0 ? ' Aparte, <strong>' + PF.num(afp, 0) + '</strong> en los viejos Bonos AFP.' : '')) +
+                PF.pb(PF.tinta(), 'Total', PF.num(tot, 0) + ' MM Bs', (delPib(i) ? delPib(i).replace(', el', 'El') + '. ' : c > 0 ? ref(c) : '') + (i > 0 ? ref(0) : ''));
+        const crec = tot - x.total[0], crecB = b[i] - b[0];
+        const t = i > 0 ? 'Desde ' + PF.mes(K[0]) + ' la deuda interna del Tesoro creció <strong>' + PF.num(crec, 0) + ' millones de Bs</strong>, y <strong>' + PF.num(100 * crecB / crec, 0) +
           ' de cada 100</strong> los puso el Banco Central. Un bono que el BCB recibe del Tesoro se paga con dinero nuevo: es la forma en que el déficit termina en emisión.' :
-          'Punto de partida de la serie que publica el MEFP.';
+          (estado.periodo === 'anual' ? 'Punto de partida: el Banco Central tenía <strong>' + PF.num(100 * b[0] / tot, 0) + ' de cada 100</strong> bolivianos de esta deuda.' : 'Punto de partida de la serie mensual que publica el MEFP.');
         document.getElementById('panel').innerHTML = h + PF.ctx(t);
       }
-      panel(N);
+      panel();
 
-      const br = conc.interna_resumen, o = osf.meses.length - 1;
+      const br = conc.interna_resumen, o = osf.meses.length - 1, c0 = conc.interna_cierres.find(function (e) { return e.anio === ind.anual[0].anio; });
       PF.preguntas(document.getElementById('preguntas'), [
         ['¿Qué son los bonos no negociables?', 'Bonos que el Tesoro entrega al Banco Central y que <strong>no se venden en el mercado</strong>: el BCB los guarda hasta su vencimiento. Son la vía directa por la que el Banco Central financia al Tesoro.'],
-        ['¿Y los fondos de pensiones?', 'La línea «AFPs» del MEFP corresponde a los viejos Bonos AFP y hoy está en cero. Lo que los fondos compran en subasta queda dentro de «Mercado (subasta)» sin separar al comprador. Con la cartera que publica la APS se estima que tienen la mayor parte: ver el gráfico de pensiones. El BCB registra <strong>' + PF.num(osf.series.credito_neto_gobierno_central[o], 0) + ' millones de Bs</strong> de crédito de fondos de pensiones, aseguradoras y fondos de inversión al Gobierno Central (' + PF.mes(osf.meses[o]) + ').'],
-        ['¿Coinciden el BCB y el MEFP?', 'No del todo: el crédito bruto del BCB al Gobierno Central supera todos los meses a la deuda del Tesoro con el BCB que informa el MEFP. Entre ' + PF.mes(br.desde) + ' y ' + PF.mes(br.hasta) + ' la diferencia fue de Bs ' + PF.num(br.minimo, 0) + ' a ' + PF.num(br.maximo, 0) + ' millones (' + PF.num(br.como_porcentaje_del_credito, 1) + '% del crédito). Con lo publicado no se puede atribuir.'],
-        ['¿Por qué empieza en 2022?', 'Es lo que publica el MEFP en su página: los cierres de 2023, 2024 y 2025 y los meses del año en curso, cada uno con el diciembre anterior. Los cierres se empalman y se verifica que coincidan.']
+        ['¿Y los fondos de pensiones?', 'La línea «AFPs» del MEFP corresponde a los viejos Bonos AFP: eran ' + PF.num(A.S['privado.afps'][0], 0) + ' millones de Bs a fines de ' + A.claves[0].slice(0, 4) + ' y hoy están en cero. Lo que los fondos compran en subasta queda dentro de «Mercado (subasta)» sin separar al comprador. Con la cartera que publica la APS se estima que tienen la mayor parte: ver el gráfico de pensiones. El BCB registra <strong>' + PF.num(osf.series.credito_neto_gobierno_central[o], 0) + ' millones de Bs</strong> de crédito de los fondos de pensiones, las aseguradoras y los fondos que administran entidades públicas al Gobierno Central (' + PF.mes(osf.meses[o]) + ').'],
+        ['¿Coinciden el BCB y el MEFP?', 'No del todo: el crédito bruto del BCB al Gobierno Central supera todos los meses a la deuda del Tesoro con el BCB que informa el MEFP. Entre ' + PF.mes(br.desde) + ' y ' + PF.mes(br.hasta) + ' la diferencia fue de Bs ' + PF.num(br.minimo, 0) + ' a ' + PF.num(br.maximo, 0) + ' millones (' + PF.num(br.como_porcentaje_del_credito, 1) + '% del crédito). A fines de ' + c0.anio + ' era de Bs ' + PF.num(c0.diferencia, 0) + ' millones. Con lo publicado no se puede atribuir.'],
+        ['¿De dónde sale cada tramo?', 'El MEFP publica el saldo <strong>mes a mes desde diciembre de 2022</strong>. Para los años anteriores, UDAPE conserva los cierres de diciembre con datos del mismo Ministerio: en los años que están en las dos fuentes, las cifras coinciden. UDAPE los publica en dólares; se vuelven a bolivianos al mismo tipo de cambio con que se convirtieron (Bs ' + PF.num(da.meta.tipo_de_cambio, 2) + ').']
       ]);
-      document.getElementById('fuente').innerHTML = 'Fuente: <a href="' + di.meta.pagina + '" target="_blank">MEFP — Deuda interna del TGN</a> · <a href="' + osf.meta.pagina + '" target="_blank">BCB</a> · Elaboración: Centro de Estudios POPULI · Datos al: ' + PF.mes(di.meta.ultimo_mes) + ' (preliminar)';
+      document.getElementById('fuente').innerHTML = 'Fuente: <a href="' + di.meta.pagina + '" target="_blank">MEFP — Deuda interna del TGN</a> · <a href="' + da.meta.pagina + '" target="_blank">UDAPE — Dossier (cierres ' + A.claves[0].slice(0, 4) + '–' + (+di.meses[0].slice(0, 4) - 1) + ')</a> · <a href="' + osf.meta.pagina + '" target="_blank">BCB</a> · Elaboración: Centro de Estudios POPULI · Datos al: ' + PF.mes(di.meta.ultimo_mes) + ' (preliminar)';
     }).catch(function (e) { document.getElementById('chart').innerHTML = '<div class="loading" style="color:#C71E1D">No se pudieron cargar los datos: ' + e.message + '</div>'; });
   })();
   </script>

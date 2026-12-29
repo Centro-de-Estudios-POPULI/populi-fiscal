@@ -24,7 +24,7 @@ from urllib.parse import quote
 
 import openpyxl
 
-from comun import (FUENTES, FuenteError, descargar, guardar_json, huella, norm, num,
+from comun import (FUENTES, FuenteError, descargar, guardar_json, huella, no_perder_periodos, norm, num,
                    registrar, verificar_frescura)
 
 PAGINA = "https://www.bcb.gob.bo/?q=content/sector-monetario"
@@ -109,6 +109,7 @@ def main() -> int:
         raise FuenteError("no puedo confirmar que el cuadro esté en miles de bolivianos")
     series = {s: {c: [round((serie[m][(s, c)] or 0) / 1000, 1) for m in meses] for c in CONCEPTOS.values()}
               for s in SECTORES.values()}
+    no_perder_periodos("bcb_financiamiento.json", meses)
     guardar_json("bcb_financiamiento.json", {
         "meta": {"indicador": "Financiamiento del BCB al sector público (saldos a fin de mes)",
                  "unidad": "millones de bolivianos", "fuente": "Banco Central de Bolivia (BCB)",

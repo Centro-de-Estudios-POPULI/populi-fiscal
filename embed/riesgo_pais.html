@@ -102,8 +102,9 @@
             return bol[i] != null && lat[i] ? t + PF.ttPie('Bolivia paga <strong style="color:#fff">' + PF.num(bol[i] / lat[i], 1) + ' veces</strong> el promedio latinoamericano') : t;
           }, { axisPointer: { type: 'line', lineStyle: { color: d ? '#475569' : '#94A3B8', type: 'dashed' } } }),
           series: SERIES.filter(function (s) { return activas.has(s.k); }).map(function (s) {
-            return { type: 'line', name: s.nombre, data: S[s.k].slice(a), showSymbol: false, sampling: 'lttb', connectNulls: true,
+            return { type: 'line', name: s.nombre, data: S[s.k].slice(a), showSymbol: false, connectNulls: true,
               lineStyle: { color: s.color, width: s.ancho }, itemStyle: { color: s.color }, z: s.k === 'Bolivia' ? 5 : 2,
+              labelLayout: { moveOverlap: 'shiftY' },      // las cifras del final no se pisan cuando dos líneas terminan juntas
               areaStyle: s.k === 'Bolivia' ? { color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [{ offset: 0, color: 'rgba(199,30,29,' + (d ? .22 : .14) + ')' }, { offset: 1, color: 'rgba(199,30,29,0)' }]) } : undefined,
               endLabel: { show: !peq, color: s.color, fontFamily: 'JetBrains Mono', fontSize: 11, fontWeight: 700, formatter: function (p) { return PF.num(p.value, 0); } } };
           })
@@ -158,10 +159,21 @@
         };
       });
 
+      // Días en que un solo país movió el promedio (los detecta embi.py: el resto de la región no se movió).
+      function saltos() {
+        const Q = (e.saltos_de_un_pais || []).slice().reverse();
+        if (!Q.length) return 'Cuando se mueven todos los países a la vez, es el mercado.';
+        const frase = function (q) { return 'el <strong>' + PF.dia(q.fecha) + '</strong> el spread de ' + q.pais + ' pasó de ' + PF.num(q.pais_antes, 0) + ' a ' + PF.num(q.pais_despues, 0) + ' pb y llevó el promedio de ' + PF.num(q.antes, 0) + ' a ' + PF.num(q.despues, 0); };
+        return 'Porque un solo país puede arrastrarlo: ' + frase(Q[0]) + ', con el resto de la región casi sin cambios.' +
+          (Q.length > 1 ? ' También pasó antes: ' + Q.slice(1).map(frase).join('; ') + '.' : '') +
+          ' Esos saltos no son del mercado: para comparar a Bolivia conviene mirar también país por país.';
+      }
+
       PF.preguntas(document.getElementById('preguntas'), [
         ['¿Qué mide el EMBI?', 'El <strong>EMBI Global Diversified</strong> de J.P. Morgan compara el rendimiento de los bonos soberanos en dólares de cada país con el de los bonos del Tesoro de Estados Unidos de plazo similar. Sube cuando el mercado ve más probable que el país no pague.'],
         ['¿Por qué importa si Bolivia casi no emite bonos?', 'Porque es el precio al que el mundo le prestaría hoy. Con un spread alto, salir a los mercados para refinanciar vencimientos o conseguir dólares se vuelve prohibitivo, y el Estado depende más del crédito del BCB y de los multilaterales.'],
         ['¿Desde cuándo hay dato?', 'Bolivia entra al índice el ' + PF.dia(F[0]) + ', cuando colocó su primer bono soberano. La serie diaria la publica el Banco Central de la República Dominicana; se descarta la copia vieja de la misma página, que quedó congelada en octubre de 2024.'],
+        ['¿Por qué el promedio de la región salta de un día para otro?', saltos()],
         ['¿Qué pasa en los feriados?', 'Los días sin cotización vienen vacíos en la fuente: la línea los salta y el panel muestra el último día con dato.']
       ]);
       document.getElementById('fuente').innerHTML = 'Fuente: J.P. Morgan, vía <a href="' + e.meta.pagina + '" target="_blank">Banco Central de la República Dominicana</a> · Elaboración: Centro de Estudios POPULI · Datos al: ' + PF.dia(e.meta.ultimo_dato);

@@ -31,7 +31,7 @@ from urllib.parse import unquote
 
 import openpyxl
 
-from comun import (FUENTES, FuenteError, descargar, guardar_json, huella, norm, num,
+from comun import (FUENTES, FuenteError, descargar, guardar_json, huella, no_perder_periodos, norm, num,
                    registrar, verificar_frescura)
 
 PAGINA = "https://www.economiayfinanzas.gob.bo/index.php/ejecucion-sector-publico-no-financiero"
@@ -234,6 +234,7 @@ def main() -> int:
                                  series[s]["intereses_interna"])]
 
     ultimo = meses[-1]
+    no_perder_periodos("spnf.json", meses)
     guardar_json("spnf.json", {
         "meta": {
             "indicador": "Operaciones consolidadas del SPNF, Gobierno General y Empresas Públicas",
