@@ -47,7 +47,7 @@
 
     <div class="sub-card">
       <div class="cab-proxy"><h3>¿Cuánto de la deuda del Tesoro con privados tienen los fondos?</h3><div class="hz-grp" id="b-proxy"></div></div>
-      <div class="sec-sub leyenda-proxy"><span><i class="sw-barra"></i>Deuda interna del TGN con el sector privado (MEFP)</span><span><i class="sw-linea" id="sw-fondos"></i>Bonos y letras del TGN en los fondos, a valor de mercado (APS)</span><span>Millones de Bs</span></div>
+      <div class="sec-sub leyenda-proxy"><span><i class="sw-barra"></i>Deuda interna del TGN con el sector privado (MEFP)</span><span><i class="sw-linea" id="sw-fondos"></i>Bonos y letras del TGN en los fondos, a valor de mercado (APS)</span><span id="proxy-unidad">Millones de Bs</span></div>
       <div id="proxy"></div>
     </div>
 
@@ -159,11 +159,12 @@
       const gp = PF.montar(document.getElementById('proxy'), function () {
         const d = PF.dk(), anual = estado.proxy === 'anual', K = anual ? cierres.map(function (c) { return c.mes; }) : mesesC;
         document.getElementById('sw-fondos').classList.toggle('barra', anual);
+        document.getElementById('proxy-unidad').textContent = anual ? 'Millones de Bs; dentro de la barra, el % que tienen los fondos' : 'Millones de Bs';
         const fila = function (m) { return (anual ? cierres : Cm).find(function (y) { return y.mes === m; }); };
         const sip = K.map(function (m) { const x = fila(m); return x ? x.sip_tgn_mercado : null; });
         const priv = K.map(function (m) { return anual ? fila(m).mefp_privado : di.series.privado[di.meses.indexOf(m)]; });
         return {
-          grid: { left: 62, right: 18, top: 14, bottom: 40 },
+          grid: { left: 62, right: PF.pequeno() ? 4 : 18, top: 14, bottom: 40 },
           xAxis: anual ? PF.ejeX(K, { axisLabel: { fontFamily: 'Inter', fontSize: 10, fontWeight: 500, color: d ? '#555' : '#64748B', interval: 0,
                            formatter: function (v) { return PF.cierre(v); } } }) : PF.ejeTiempo(K, { boundaryGap: true }),
           yAxis: PF.ejeY(function (v) { return PF.corto(v) + ' MM'; }),
@@ -175,7 +176,7 @@
           }),
           // A fin de año, la parte de los fondos va DENTRO de la barra: es una porción de esa deuda.
           series: anual ? [
-            { type: 'bar', name: 'MEFP', data: priv, barCategoryGap: '30%', itemStyle: { color: d ? '#334155' : '#E2E8F0' } },
+            { type: 'bar', name: 'MEFP', data: priv, barCategoryGap: PF.pequeno() ? '10%' : '30%', itemStyle: { color: d ? '#334155' : '#E2E8F0' } },
             { type: 'bar', name: 'APS', data: sip, barGap: '-100%', itemStyle: { color: C.rojo, opacity: d ? 0.88 : 0.92 }, z: 5,
               label: { show: true, position: 'insideTop', color: '#fff', fontFamily: 'JetBrains Mono', fontSize: PF.pequeno() ? 8 : 11, fontWeight: 700,
                 formatter: function (q) { return PF.num(100 * sip[q.dataIndex] / priv[q.dataIndex], 0) + '%'; } } }
