@@ -46,11 +46,11 @@
   "url": "https://dossier.udape.gob.bo/assets/files/c01030901.xls"
  },
  "embi": {
-  "huella": "8176ec1cdec79385",
-  "observaciones_bolivia": 3517,
-  "revisado": "2026-12-29 20:21",
-  "ultimo_dato": "2026-12-28",
-  "url": "https://cdn.bancentral.gov.do/documents/entorno-internacional/documents/Serie_Historica_Spread_del_EMBI.xlsx"
+  "huella": "c7aa0a1950c1865c",
+  "observaciones_bolivia": 3518,
+  "revisado": "2026-12-30 19:50",
+  "ultimo_dato": "2026-12-29",
+  "url": "https://bcrdgdcprod.blob.core.windows.net/documents/entorno-internacional/documents/Serie_Historica_Spread_del_EMBI.xlsx"
  },
  "pib": {
   "huella": "d4a3752d368f6bac",
